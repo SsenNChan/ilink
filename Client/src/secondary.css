@@ -1,0 +1,51 @@
+/* 设置、联系人与新建信息沿用同一个固定高度的面板和渐进模糊。 */
+#auxPanel{width:min(450px,calc(100dvw - 28px));max-width:none;--head-height:60px;--row-pad:16px}
+#auxPanel.detailsPanel{width:min(380px,calc(100dvw - 28px));height:min(450px,calc(100dvh - 32px))}
+#auxPanel .panelTop :is(h1,h2,h3,[data-glass-dialog-title]){font-size:20px;font-weight:600;letter-spacing:normal;padding-left:6px;color:var(--title)}
+#auxPanel .auxClose{color:var(--title);height:40px;pointer-events:auto}
+#auxPanel .panelContent{padding-top:calc(var(--head-height) + 10px)}
+#auxPanel .sheetHead{height:var(--head-height)}
+#auxPanel .sheetHead .scrollEdge{bottom:-7px}
+#auxPanel .panelContent input,.appHeading input{min-width:0;outline:none;user-select:text;caret-color:var(--action);background:transparent;font-size:15px;line-height:23px}
+.toLine{display:flex;align-items:center;gap:10px;border-radius:24px;background:var(--cell);font-size:15px;padding:10px 12px 10px 18px;corner-shape:round}
+.toLine input{flex:1}
+.toLine:focus-within,.appHeading input:focus{outline:2px solid color-mix(in srgb,var(--action) 60%,transparent)}
+.toLine button{display:grid;place-items:center;background:var(--action);color:#fff;width:27px;height:27px;border-radius:50%;corner-shape:round}
+.toLine button:disabled{background:var(--fill);color:var(--hint)}
+.toLine .symbol{width:18px;height:18px}
+.peopleList{margin:12px 0 0}
+.peopleList button{display:flex;align-items:center;text-align:left;gap:12px}
+.peopleList .morePeople{font-size:14px;justify-content:center;color:var(--link);padding:14px 0}
+.peopleList .portrait{width:42px;font-size:18px}
+.peopleList button>span:last-child{min-width:0}
+.peopleList :is(b,small){display:block;overflow-wrap:anywhere}
+.peopleList b{font-size:15px;color:var(--title);font-weight:550}
+.peopleList small,.peopleList p{font-size:13px;line-height:18px;color:var(--secondary)}
+.peopleList p{text-align:center;margin-top:32px}
+.peopleList .picked{background:var(--selected)}
+.peopleList .picked :is(b,small){color:white}
+.threadDetails{text-align:center}
+.threadDetails>.portrait{width:88px;font-size:37px;margin:7px auto 11px}
+.threadDetails>strong{display:block;line-height:1.25;font-weight:650;font-size:22px;color:var(--title);overflow-wrap:anywhere}
+.threadDetails .copyAddress{font-size:14px;line-height:22px;color:var(--secondary);margin:4px auto 20px;overflow-wrap:anywhere}
+.copyAddress .symbol{width:15px;height:15px;margin-left:6px}
+.threadDetails .settingGroup>:is(button,.detailRow){display:flex;width:100%;min-height:50px;align-items:center;gap:10px;text-align:left;font-size:15px;color:var(--title);font-weight:500}
+.threadDetails .settingGroup>*+*,.appRule+.appRule,.option+.pickerRow{border-top:1px solid var(--separator)}
+.threadDetails .settingGroup .symbol{width:18px;height:18px;color:var(--link)}
+.threadDetails .settingGroup>button>.symbol:last-child{margin-left:auto;width:16px;height:16px;color:var(--tertiary)}
+#panel .routeRow:first-child::before{content:none}
+#panel .routeRow>span{align-items:baseline}
+#panel .routeRow .symbol{align-self:center}
+#panel .routeRow .battery{font-size:15px;line-height:20px;color:var(--secondary);font-variant-numeric:tabular-nums;align-self:baseline}
+#notifications .help button{display:inline;padding-left:6px;margin:0}
+.appHeading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-inline:var(--row-pad)}
+.appHeading{min-height:26px;margin:0 0 -8px}
+.appHeading h3{font-weight:500;font-size:14px;color:var(--secondary);flex:none}
+.appHeading input{border-radius:16px;corner-shape:round;background:var(--cell);max-width:156px;font-size:13px;padding:4px 12px;line-height:20px}
+.appRule{display:flex;align-items:center;gap:10px}
+.detailRow .option,.appRule .option{flex:1;min-width:0}
+.appRule .option label,.appRule .option>div{min-width:0}
+.appRule .option label>span:first-child{overflow-wrap:anywhere;min-width:0}
+.appBadge{display:grid;place-items:center;width:30px;height:30px;flex:none;object-fit:cover;border-radius:8px;background:var(--fill);color:var(--secondary)}
+.appBadge .symbol{width:19px;height:19px}
+#auxPanel :focus-visible:not(input),#sidebar :focus-visible:not(input):not(.threadItem){outline:2px solid var(--action);outline-offset:-1px}

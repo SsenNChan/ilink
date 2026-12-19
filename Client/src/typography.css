@@ -1,0 +1,59 @@
+/* 第一字面仅接管汉字、中文标点和全角字符。西文、数字、ASCII 空格由 SF 取字。 */
+@font-face{
+ font-family:"Desk Han";src:url("/Han1-core.ttf") format("truetype");
+ font-weight:100 900;font-style:normal;font-display:swap;size-adjust:96.8%;
+ unicode-range:U+00B7,U+2014,U+201C-201D,U+2026,U+2E80-2FDF,U+2FF0-303F,U+3100-312F,U+31A0-31BF,U+31C0-31EF,U+3200-33FF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE10-FE1F,U+FE30-FE4F,U+FF01-FF60,U+FFE0-FFE6,U+20000-323AF;
+}
+/* 435 取苹方可变轴的实际值，SF 的同一档仍选 Regular，包括玻璃用的 Canvas。 */
+@font-face{font-family:"Desk Text";font-weight:400 450;src:local("SF Pro Text Regular"),local("SFProText-Regular")}
+@font-face{font-family:"Desk Text";font-weight:500;src:local("SF Pro Text Medium"),local("SFProText-Medium")}
+@font-face{font-family:"Desk Text";font-weight:600;src:local("SF Pro Text Semibold"),local("SFProText-Semibold")}
+@font-face{font-family:"Desk Text";font-weight:700;src:local("SF Pro Text Bold"),local("SFProText-Bold")}
+@font-face{font-family:"Desk Display";font-weight:400 450;src:local("SF Pro Display Regular"),local("SFProDisplay-Regular")}
+@font-face{font-family:"Desk Display";font-weight:500;src:local("SF Pro Display Medium"),local("SFProDisplay-Medium")}
+@font-face{font-family:"Desk Display";font-weight:600;src:local("SF Pro Display Semibold"),local("SFProDisplay-Semibold")}
+@font-face{font-family:"Desk Display";font-weight:700;src:local("SF Pro Display Bold"),local("SFProDisplay-Bold")}
+
+/* Windows 下部分静态苹方将多个字重登记成 400，按字面全名依次回退。 */
+@font-face{font-family:"PingFang Local";font-weight:400;src:local("PingFang SC Regular"),local("PingFangSC-Regular")}
+@font-face{font-family:"PingFang Local";font-weight:500;src:local("PingFang SC Medium"),local("PingFangSC-Medium")}
+@font-face{font-family:"PingFang Local";font-weight:600 700;src:local("PingFang SC Bold"),local("PingFangSC-Semibold")}
+@theme {--font-sans:"Desk Han","Desk Extra","Desk Text","SF Pro Text","SF Pro","Segoe UI","PingFang Local","PingFang SC","苹方","PingFang","Microsoft YaHei UI","Microsoft YaHei","Segoe UI Emoji",sans-serif}
+:root{
+ --desk-display:"Desk Han","Desk Extra","Desk Display","SF Pro Display",var(--font-sans);
+ --chat-face:var(--font-sans);
+ font-kerning:normal;font-optical-sizing:auto;
+}
+/* pd12 让缩小后的字面回到全字宽。各 pdNN 同时抵消 SF 的字距，不拉伸汉字。 */
+body{font-feature-settings:"pd12"}
+:root[data-han=ui]{--chat-weight:435}
+#settingTitle,#blank h1{font-family:var(--desk-display)}
+.bubble,#draft,#fontPreview span{
+ font-family:var(--chat-face);font-weight:var(--chat-weight,500);
+ font-feature-settings:var(--chat-step,"pd12");letter-spacing:var(--chat-track,normal)
+}
+
+/* 界面小字按自己的字号取值，不随消息字号滑块移动。常规字距只在双字体可用时调整。 */
+:root[data-han][data-sf-text] .rowtime{font-feature-settings:"pd11";letter-spacing:var(--track-11)}
+:root[data-han][data-sf-text] :is(.help,.plain,#older,#later,.menuShortcut){
+ font-feature-settings:"pd13";letter-spacing:var(--track-13)
+}
+:root[data-han][data-sf-text] :is(#query,#confirmNumber,#confirmText,#panel [role=radio],.contextList [role=menuitem],.toolMenu,.composeMenu,#blank p){
+ font-feature-settings:"pd14";letter-spacing:var(--track-14)
+}
+:root[data-han][data-sf-text] :is(.namePlate .peer,#route,.pickerRow,.pickerItem,.option label,#quit){
+ font-feature-settings:"pd15";letter-spacing:var(--track-15)
+}
+:root[data-han][data-sf-display] #settingTitle{font-feature-settings:"pd20";letter-spacing:var(--track-20)}
+:root[data-han][data-sf-display] #blank h1{font-feature-settings:"pd22";letter-spacing:var(--track-22)}
+@media(min-width:680px),(max-height:585px){
+ :root[data-han][data-sf-text] .namePlate .peer{font-feature-settings:"pd14";letter-spacing:var(--track-14)}
+}
+@media(max-width:409px){
+ :root[data-han][data-sf-text] .option label{font-feature-settings:"pd14";letter-spacing:var(--track-14)}
+ :root[data-han][data-sf-text] #matches{font-feature-settings:"pd11";letter-spacing:var(--track-11)}
+}
+@media(max-height:585px){
+ :root[data-han][data-sf-text] #blank h1{font-family:var(--font-sans);font-feature-settings:"pd18";letter-spacing:var(--track-18)}
+ :root[data-han][data-sf-text] #blank p{font-feature-settings:"pd13";letter-spacing:var(--track-13)}
+}

@@ -1,0 +1,45 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="iLink" Manufacturer="iLink" Version="$(var.Version)" Language="2052"
+           Codepage="65001" Scope="perMachine" InstallerVersion="500"
+           UpgradeCode="7F35EBE5-451B-4238-9D17-BF35417FB196">
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的 iLink。" Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Link.ico" SourceFile="$(var.Web)\App.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Link.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="iLink">
+        <Component Id="Desktop" Guid="9BA5FB06-6CB5-4416-92D1-D4C64B03DBFF">
+          <File Id="Client" Source="$(var.Publish)\iLink.exe" KeyPath="yes">
+            <Shortcut Id="StartMenu" Name="iLink" Directory="ProgramMenuFolder" Advertise="yes"
+                      WorkingDirectory="INSTALLFOLDER" Icon="Link.ico">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="iLink.Desktop" />
+              <ShortcutProperty Key="System.AppUserModel.ToastActivatorCLSID" Value="{99B535D7-A106-423E-8321-8DA3474AE650}" />
+            </Shortcut>
+          </File>
+          <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\iLink.exe"
+                         Type="string" Value="[#Client]" />
+        </Component>
+        <Component Id="AppIcon" Guid="045D49D1-BBE5-4426-A278-2BFAA9E788A1">
+          <File Id="IconFile" Name="iLink.ico" Source="$(var.Web)\App.ico" KeyPath="yes" />
+        </Component>
+        <Component Id="Notices" Guid="1B486171-A5E1-4661-9048-ED1A2844EA82">
+          <File Id="Licenses" Source="$(var.Web)\ThirdPartyNotices.txt" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="iLink" Level="1">
+      <ComponentRef Id="Desktop" />
+      <ComponentRef Id="AppIcon" />
+      <ComponentRef Id="Notices" />
+    </Feature>
+    <CustomAction Id="RemoveUserLinks" FileRef="Client" ExeCommand="--unregister"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveUserLinks" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

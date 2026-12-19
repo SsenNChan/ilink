@@ -1,0 +1,141 @@
+using System.Windows;
+using PokeDesk.Bluetooth;
+
+namespace PokeDesk;
+
+internal sealed partial class DeskWindow
+{
+    private Inbox _book=>_connection.Book;
+    private int _shown=-2;
+    private CancellationTokenSource? _finding;
+    private int _revision;
+    internal int Revision=>_revision;
+    private bool _chatVisible;
+    private Dialog[]? _publishedRows;
+    private readonly Dictionary<int,Dialog> _summaries=[];
+    private object Summary(Dialog d)=>new{d.Id,d.Number,d.Name,d.At,d.Preview,d.Mine,d.Pinned,d.Muted,
+        d.Unread,d.HasDraft,draftLine=_book.DraftLine(d),photo=_book.PhotoSource(d),d.LastId};
+    private void PublishInbox()
+    {
+        if(_exiting||_session==null)return;
+        var rows=_book.Rows();
+        if(_ready&&ReferenceEquals(rows,_publishedRows))return;
+        _badge=rows.Where(d=>!d.Muted).Sum(d=>d.Unread);
+        UpdateTray();
+        if(_ready)
+        {
+            bool reset=_publishedRows==null||_publishedRows.Length>0&&_publishedRows[0].Device!=_book.Device;
+            if(reset)_summaries.Clear();
+            var delta=new List<object>();
+            bool ordered=!reset&&_publishedRows!.Length==rows.Length;
+            for(int i=0;i<rows.Length;i++)
+            {
+                var row=rows[i];
+                if(ordered&&_publishedRows![i].Id!=row.Id)ordered=false;
+                if(_summaries.TryGetValue(row.Id,out var last)&&ReferenceEquals(last,row))continue;
+                _summaries[row.Id]=row;
+                delta.Add(Summary(row));
+            }
+            if(reset)Tell("inbox",new{rows=delta});
+            else if(delta.Count!=0||!ordered)
+            {
+                int[]? order=ordered?null:rows.Select(x=>x.Id).ToArray();
+                Tell("inboxPatch",new{rows=delta,order});
+            }
+            _publishedRows=rows;
+        }
+        QueueCard();
+    }
+    private void ShowThread(long message=0,long anchor=0)
+    {
+        _finding?.Cancel();_searchWork?.Cancel();_searchWork=null;_pageRequest?.Cancel();
+        _prepared=Task.CompletedTask;
+        _through=_focus=0;_query="";
+        _beforeSearch=_limit=History.PageSize;
+        var d=_book.Active;
+        _shown=d?.Id??-1;
+        _revision++;_chatVisible=false;
+        _draft=d==null?"":_history.Draft;
+        if(d!=null&&message>0){_through=_history.Advance(message,History.PageSize/2,out _);_focus=message;}
+        else if(d!=null&&anchor>0)_through=_history.Advance(anchor,History.PageSize/2,out _);
+        // 普通切换一次递交标题、草稿和最新一页，避免出现前一帧的空白对话。
+        int total=0,newer=0;
+        var rows=d==null?Array.Empty<Entry>():message>0?null:_history.GetPage("",History.PageSize,_through,out total,out newer);
+        PublishInbox();
+        Tell("thread",new{id=_shown,revision=_revision,anchor,draft=_draft,number=d==null?"":Address.Display(d.Number),
+            address=d?.Number??"",name=d?.Name??"",photo=_book.PhotoSource(d),
+            canSend=d!=null&&Address.Phone(d.Number)!=null,
+            page=rows==null?null:new{rows,total,query="",focus=0,newer}});
+        if(rows==null)PublishMessages();
+        RefreshContactIfDue();
+    }
+    private void OpenThread(int id,long message=0,long anchor=0)
+    {
+        if(_handlingSend||_connection.Sending||!_book.Select(id))return;
+        ShowThread(message,anchor);
+    }
+    private void CreateThread(string number)
+    {
+        if(_handlingSend||_connection.Sending)return;
+        if(Address.Phone(number) is not { } address){Tell("notice","请输入一个有效的手机号码。");return;}
+        var entry=_directory?.FirstOrDefault(d=>Address.Key(d.Number)==Address.Key(address));
+        var row=_book.Ensure(address,entry?.Name??"");
+        if(entry is {Photo.Length:>0})_book.SetContact(row.Id,row.Device,new(entry.Name,entry.Photo));
+        OpenThread(row.Id);
+    }
+    private async Task SearchInbox(string value,string filter,int size,int ticket)
+    {
+        _finding?.Cancel();
+        string term=value.Trim();
+        if(term.Length==0||term.Length>160)return;
+        int limit=Math.Clamp(size,120,2400);
+        using var work=new CancellationTokenSource();
+        _finding=work;
+        string device=_book.Device;
+        void Reply(SearchHit[] rows,bool partial=false,bool more=false)
+        {
+            if(_finding==work&&!work.IsCancellationRequested&&_book.Device==device)
+                Tell("matches",new{term,rows,partial,more,ticket});
+        }
+        try
+        {
+            var hits=await Task.Run(()=>_book.Search(term,work.Token,filter,limit+1,
+                limit>120?null:rows=>Ui(()=>Reply(rows,true))),work.Token);
+            Reply(hits.Length>limit?hits[..limit]:hits,false,hits.Length>limit&&limit<2400);
+        }
+        catch(OperationCanceledException){}
+        catch(Exception)
+        {
+            if(_finding==work&&!work.IsCancellationRequested)
+            {
+                Reply([]);Tell("notice","无法读取部分会话，请稍后再试。");
+            }
+        }
+        finally{if(_finding==work)_finding=null;}
+    }
+    private void ThreadAction(int id,string action,int before)
+    {
+        if(_handlingSend||_connection.Sending)return;
+        if(action=="read"){_=Acknowledge(id,null,_connection.Epoch);return;}
+        if(_book.Modify(id,action,before))
+        {
+            if(_shown!=_book.ActiveId)ShowThread();else PublishInbox();
+        }
+    }
+    private async Task Acknowledge(int id,IReadOnlySet<long>? visible,int epoch)
+    {
+        try
+        {
+            await _connection.Seen(id,visible,epoch);
+            if(!_exiting&&_book.Get(id)?.Unread==0)_alerts.Remove("m-"+id);
+        }
+        catch(Exception){ /* 未确认不会删除或自动重发消息。 */ }
+    }
+    private bool InConversation(int thread)=>thread>=0&&thread==_shown&&_chatVisible&&IsVisible&&WindowState!=WindowState.Minimized;
+    private void ReadOpenConversation(int thread)
+    {
+        // 手动标为未读的会话在下一次选中时由 Inbox.Select 解除标记。
+        if(!InConversation(thread)||_book.ActiveId!=thread||_book.Get(thread) is not {ManualUnread:false})return;
+        _=Acknowledge(thread,null,_connection.Epoch);
+    }
+}

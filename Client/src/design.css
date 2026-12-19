@@ -1,0 +1,476 @@
+@import "tailwindcss" source(none);
+@import "./typography.css";
+@import "./sidebar.css";
+@import "./secondary.css";
+@source "./";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* 上游控件负责形状与运动，玻璃明暗由 glass-profile.mjs 调整。这里负责窗口、文字与辅助选项。 */
+:root{
+ --bg:#fff;--text:#111113;--title:#09090b;--secondary:#6a6a70;--tertiary:#83838a;--hint:#a1a1a7;
+ --fill:#eeeef0;--tint:#e2efff;--separator:#3c3c431f;--hover:#48485212;--hairline:#00000022;
+ --group:#f2f2f6;--raised:#fff;--in:#e9e9eb;--out:#3da9fc;--out-low:#0584f9;--action:#007aff;--link:#0064cd;
+ --mark:#ffdc6e;
+ --size:16px;--gutter:clamp(16px,3.8vw,22px);--page:1240px;--top:102px;--bottom:66px;
+ --spring:cubic-bezier(.22,.87,.22,1.15);--decel:cubic-bezier(.19,1,.32,1);
+ font:16px/1.4 var(--font-sans);color-scheme:light;font-synthesis:none
+}
+:root.dark{
+ color-scheme:dark;--bg:#000;--text:#f7f7f9;--title:#fff;--secondary:#b4b4bd;--tertiary:#a2a2aa;--hint:#a1a1a9;
+ --fill:#2b2b30;--tint:#164174;--separator:#a6a6b137;--hover:#ffffff18;--hairline:#ffffff38;
+ --group:#343438;--raised:#303034;--in:#28282b;--out:#299af9;--out-low:#087cf1;--action:#0a84ff;--link:#74bdff;
+}
+html,body,#app{margin:0;min-height:100dvh}
+/* 常规圆角矩形与 WebGL、Canvas 共用指数 2.5 的 G2 曲线。圆和胶囊保留圆弧。 */
+*,*::before,*::after{corner-shape:superellipse(1.321928)}
+:is(.rounded-full,.face,.portrait,.icon,.plain,.pickerArrows,#send,[data-one-line]),
+#composer:not([data-multiline]),.windowButtons button::before,.scrollThumb::after,
+#font .cursor-grab::before,::-webkit-scrollbar-thumb{corner-shape:round}
+.rounded-\[inherit\]{corner-shape:inherit}
+html{overflow-x:clip;overflow-y:auto;scrollbar-width:none;overscroll-behavior:none;overflow-anchor:none;scroll-padding:var(--top) 0 var(--bottom)}
+#app{isolation:isolate}
+html,body{background:var(--bg);color:var(--text)}
+body{user-select:none;line-break:strict;word-break:normal;text-autospace:normal;text-spacing-trim:trim-start}
+textarea,input{text-autospace:normal}
+:is(.bodyText,.help,.peer){overflow-wrap:anywhere;word-break:normal;text-wrap:pretty}
+:is(.rowtime,#confirmNumber,.rawUrl){text-autospace:no-autospace}
+.keepWord{white-space:pre}
+.rawUrl{line-break:anywhere}
+[hidden]{display:none!important}
+.sprite{position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;pointer-events:none}
+a{color:var(--link);text-decoration:underline;text-underline-offset:2.5px;text-decoration-thickness:1px;cursor:pointer}
+.symbol{display:inline-block;stroke:currentColor;stroke-width:1.95;fill:none;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none;pointer-events:none}
+img{display:block;-webkit-user-drag:none;pointer-events:none}
+button{cursor:pointer}
+button:disabled{cursor:default}
+.icon,.plain{display:inline-flex;justify-content:center;align-items:center;height:36px;width:36px;border-radius:50%}
+.plain{color:var(--link);font-weight:500;width:auto;height:32px;padding:0 9px;border-radius:18px;font-size:13px;white-space:nowrap}
+.plain:hover:not(:disabled){background:var(--tint)}
+#history button:focus-visible,.bubble:focus-visible,.face:focus-visible,.plain:focus-visible{outline:2px solid var(--action);outline-offset:2px}
+/* 只在上方滚动边缘渐进柔化。下方的加号和输入框各自折射消息，间隙保持清晰。 */
+#upper,footer{position:fixed;left:0;right:0;z-index:3;margin:auto;pointer-events:none}
+#upper{top:0;padding-bottom:8px}
+/* 一次滚动边缘处理。每个采样带有独立的模糊半径，遮罩只控制带间过渡。
+   从靠近正文的细节到顶边的低频色块逐层变化。过滤的只是下方消息。 */
+.scrollEdge{position:absolute;inset:0;z-index:-1;pointer-events:none;display:none}
+.chatEdge{position:fixed;inset:0 0 auto;height:calc(var(--top) + 16px);z-index:2}
+.underTop>.chatEdge{display:block}
+.scrollEdge>i{
+ position:absolute;inset:0 0 auto;height:var(--extent);
+ backdrop-filter:blur(var(--blur));
+ mask-image:linear-gradient(to bottom,#000 0%,#000 var(--solid),#0000 100%)
+}
+.scrollEdge>i:nth-child(1){--extent:100%;--solid:70%;--blur:.75px}
+.scrollEdge>i:nth-child(2){--extent:94%;--solid:63%;--blur:1.5px}
+.scrollEdge>i:nth-child(3){--extent:83%;--solid:53%;--blur:2.6px}
+.scrollEdge>i:nth-child(4){--extent:71%;--solid:43%;--blur:4px}
+.scrollEdge>i:nth-child(5){--extent:56%;--solid:30%;--blur:6px}
+.scrollEdge>i:nth-child(6){--extent:39%;--solid:10%;--blur:8px}
+/* 只有聊天顶部叠加明暗渐变，设置页只保留六层渐进模糊。 */
+.chatEdge>span{position:absolute;inset:0;background:linear-gradient(to bottom,#ffffff70,#ffffff51 22%,#ffffff29 50%,#ffffff0b 78%,#ffffff00)}
+.dark .chatEdge>span{background:linear-gradient(to bottom,#00000080,#0000005c 22%,#0000002e 50%,#0000000d 78%,#00000000)}
+#top{
+ height:99px;position:relative;display:flex;align-items:flex-start;justify-content:space-between;
+ padding:10px 12px 0;pointer-events:auto;touch-action:none
+}
+.windowButtons{position:absolute;left:15.5px;top:12px;display:flex;align-items:center}
+#top>.tools{margin-left:auto}
+.windowButtons button{width:25px;height:32px;display:grid;place-items:center;border-radius:9px;position:relative}
+.windowButtons button::before,.windowButtons .symbol{grid-area:1/1}
+.windowButtons button::before{
+ content:"";width:15px;height:15px;border-radius:50%;background:var(--lamp);
+ box-shadow:inset 0 0 0 .65px #0002,inset 0 1px 1.5px #0001,inset 0 -2px 3px #fff4
+}
+#close{--lamp:#ff6058;color:#72110e}
+#min{--lamp:#ffbd30;color:#895315}
+#max{--lamp:#2bca42;color:#085918}
+.windowButtons .symbol{position:relative;width:11px;height:11px;stroke-width:2.5;opacity:0;transition:opacity .1s}
+.windowButtons:hover .symbol,.windowButtons:focus-within .symbol{opacity:1}
+.windowButtons button:active::before{filter:brightness(.85)}
+.windowButtons button:focus-visible,.namePlate:focus-visible,#send:focus-visible{
+ outline:2px solid var(--action);outline-offset:1px
+}
+#find[aria-expanded=true]{color:var(--link);background:var(--tint)}
+.tools button:hover,.composeTools button:hover{background-color:var(--hover)}
+/* 加号可见宽约 15px。按 SVG 实际路径边界做光学校准，点击区域保持原尺寸。 */
+#add .symbol,#latest .symbol,#cancelSearch .symbol{width:20px;height:20px;stroke-width:2.05}
+#searchbar .navHits .symbol{width:24px;height:24px;stroke-width:1.72}
+/* 外圈由玻璃或内阴影绘制。让画布和清除按钮共用同一条外边界，避免缩放时边框取整造成偏移。 */
+:is(.searchGlass,.sideSearchGlass){border-width:0}
+:is(.searchGlass,.sideSearchGlass) [data-glass-drop]{right:0}
+:is(.searchGlass,.sideSearchGlass) [data-glass-drop] svg{width:32px;height:32px;stroke-width:1.28}
+#find .symbol,#searchbar .searchGlass .symbol,#sidebar .sideSearch .symbol{width:18px;height:18px;stroke-width:2.25}
+#more .symbol,#filters .symbol,#newMessage .symbol,#composeList .symbol{width:19px;height:19px;stroke-width:2.1}
+#dismiss .symbol,#auxPanel .auxClose .symbol{width:22px;height:22px;stroke-width:2}
+.tools,#add{color:var(--title)}
+/* WebGL 直接输出轮廓与投影。首帧和兼容模式才用下列样式。 */
+html :is(.barGlass,.namePlate,.searchGlass,.sideSearchGlass,#composer,#dismiss):not([data-glass-ready]){
+ background-color:rgb(251 251 251 / 50%);backdrop-filter:none;border-color:transparent;
+ box-shadow:0 4px 9px rgb(0 0 0 / 1.5%),inset 0 0 0 .5px rgb(0 0 0 / 15%),inset 0 7px 12px -5px #00000008;
+}
+html.dark :is(.barGlass,.namePlate,.searchGlass,.sideSearchGlass,#composer,#dismiss):not([data-glass-ready]){
+ background-color:rgb(105 105 105 / 33%);box-shadow:0 4px 9px #0000000a,inset 0 1px 1px -1px #ffffff8a,inset 0 -1px 1px -1px #ffffff8a
+}
+html [data-glass-popup]>[data-glass-card-shadow]{box-shadow:0 4px 12px #0000000d,0 1px 3px #00000006}
+/* 快速连点时，收起可能先于占位动画开始。限制不可见菜单的存留时间，正常收起仍由玻璃弹簧结束。 */
+html[data-glass-tempo=quick] [data-glass-popup][data-ending-style]>[data-glass-hold]{animation-duration:.45s}
+html [data-glass-popup][data-glass-tone=dark]>[data-glass-card-shadow]{box-shadow:0 4px 12px #0002}
+.identity{
+ position:absolute;top:13px;left:50%;translate:-50% 0;display:flex;flex-direction:column;
+ align-items:center;max-width:min(262px,calc(100% - 208px))
+}
+.face{position:relative;z-index:1;display:block;flex:none;border-radius:50%;line-height:0}
+#top,.identity,.face .portrait,.namePlate,#upper{
+ transition-property:height,width,top,bottom,margin-top,padding-top,padding-bottom,font-size;
+ transition-duration:.25s;transition-timing-function:var(--decel)
+}
+.namePlate{
+ display:inline-flex;position:relative;justify-content:center;align-items:center;gap:2px;
+ min-width:0;max-width:100%;height:32px;padding:2px 10px 0 13px;margin-top:-4px;
+ font-size:15px;line-height:20px;font-weight:700;color:var(--title)
+}
+.namePlate .symbol{width:13px;height:15px;stroke-width:3.7;opacity:.36}
+.namePlate>[data-glass-in]{min-width:0;max-width:100%}
+.namePlate .peer{min-width:0;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-shadow:0 0 1.5px var(--bg)}
+.portrait{
+ position:relative;display:inline-grid;place-items:center;width:58px;aspect-ratio:1;flex:none;overflow:hidden;
+ border-radius:50%;background:linear-gradient(165deg,#a3b2c9,#788ba8 58%,#617491);color:#fff;
+ font-size:24px;font-weight:600;line-height:1;vertical-align:top;border:0;box-shadow:0 1.5px 4px rgb(0 0 0 / 6%)
+}
+.portrait svg{width:100%;height:100%;margin:0}
+.portrait img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#searchbar{display:flex;align-items:center;gap:10px;width:calc(100% - var(--gutter)*2);max-width:810px;margin:10px auto 4px;pointer-events:auto}
+#searchbar{animation:drop .2s var(--decel)}
+#query{user-select:text;font-size:14px;caret-color:var(--action);min-width:0;text-shadow:0 0 1.5px var(--bg)}
+#query::placeholder{color:var(--secondary);opacity:1}
+#matches{font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
+/* 滚动区域贯穿窗口，用实际测量的留白隔开首尾消息和悬浮工具。 */
+main,#history{min-height:100dvh}
+#history{outline:none}
+#history:focus-visible{box-shadow:inset 0 0 0 1.5px var(--action)}
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--secondary) 32%,transparent);border-radius:8px}
+html::-webkit-scrollbar,body::-webkit-scrollbar{width:0;display:none}
+html::-webkit-scrollbar-thumb{background-color:transparent}
+.scrollThumb{position:fixed;top:8px;right:4px;width:9px;z-index:5;touch-action:none;opacity:0;transition:opacity .18s}
+.scrollThumb::after{content:"";position:absolute;inset:0 1px 0 auto;width:3px;background:color-mix(in srgb,var(--secondary) 46%,transparent);border-radius:4px}
+#history.scrolling .scrollThumb,.scrollThumb:is(:hover,:active){opacity:1}
+.scrollThumb:is(:hover,:active)::after{width:6px;background:color-mix(in srgb,var(--secondary) 70%,transparent)}
+::-webkit-scrollbar-thumb:hover{background-color:var(--secondary)}
+#content{
+ max-width:var(--page);margin:auto;display:flex;flex-direction:column;
+ padding:calc(var(--top) + 3px) var(--gutter) calc(var(--bottom) + 7px)
+}
+.batch{display:flow-root}
+#older{align-self:center;font-size:13px;margin:1px 0 8px}
+#later{align-self:center;font-size:13px;margin:12px 0 56px}
+.stamp{margin:18px 0 10px;text-align:center;font-size:12px;line-height:17px;font-weight:500;color:var(--secondary);font-variant-numeric:tabular-nums;white-space:pre}
+.batch:first-child>.stamp:first-child{margin-top:4px}
+.msg{display:flex;align-items:flex-end;position:relative;gap:8px;margin-top:11px;min-width:0;break-inside:avoid}
+.msg.next{margin-top:4px}
+.msg.self{flex-direction:row-reverse}
+.batch:first-child>.msg:first-child,.stamp+.msg{margin-top:0}
+.bubble,#fontPreview span{
+ font-size:var(--size);line-height:1.23;
+ border-radius:999px;padding:.71em 1em .73em;width:fit-content;background-color:var(--in)
+}
+/* 参考图中多行气泡的转角在约 1.65 个字宽处接上直边，指数为 2.6。 */
+.bubble:not([data-one-line]),#fontPreview span:not([data-one-line]){
+ --bubble-curve:1.378512;border-radius:1.65em;corner-shape:superellipse(var(--bubble-curve))
+}
+.bubble{
+ position:relative;isolation:isolate;min-width:2.67em;max-width:min(75%,602px);color:var(--text);
+ cursor:text;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;
+}
+.msg.single .bubble{min-width:3em;text-align:center}
+.bubble a{overflow-wrap:anywhere}
+.self .bubble,.msg.self.end .bubble::after{
+ background-color:var(--out-low);
+ background-image:linear-gradient(to bottom,var(--out),var(--out-low));
+ background-attachment:fixed;color:white
+}
+/* 尾端从靠近底角的位置向下弯，收在气泡外缘以内。遮罩使用相对尺寸以跟随字号。 */
+.msg.end .bubble::after{
+ content:"";position:absolute;left:0;bottom:-.455em;width:1.636em;height:1.455em;
+ pointer-events:none;z-index:-1;background-color:var(--in);
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 32'%3E%3Cpath d='M12 0H36V22C31 22 30.6 22 27.7 23.7C23.3 26.8 19 29.9 13.8 31.7C11.9 32.4 11.4 31.2 12.6 29.4C16.3 24 16.6 20.3 11.6 16Q8.5 13.3 12 0Z'/%3E%3C/svg%3E") center/100% 100% no-repeat
+}
+.msg.self.end .bubble::after{
+ left:auto;right:0;
+ mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 32'%3E%3Cpath transform='translate(36 0) scale(-1 1)' d='M12 0H36V22C31 22 30.6 22 27.7 23.7C23.3 26.8 19 29.9 13.8 31.7C11.9 32.4 11.4 31.2 12.6 29.4C16.3 24 16.6 20.3 11.6 16Q8.5 13.3 12 0Z'/%3E%3C/svg%3E")
+}
+.bubble::selection,.bubble *::selection{background:#aed8ff;color:#0d2853}
+.self a{color:#fff;text-decoration-color:#d7ecff}
+.extras{display:flex;align-items:center;justify-content:center;align-self:center;opacity:0;pointer-events:none;color:var(--secondary);transition:opacity .14s}
+.msg:hover .extras,.msg:focus-within .extras{opacity:1;pointer-events:auto}
+.extras .icon{width:30px;height:30px;touch-action:manipulation}
+.extras .icon:active{background:var(--fill);color:var(--title)}
+.extras svg{width:16px;height:16px}
+/* 对方的点回贴在蓝色气泡左上方。外层占位只给角标留高度，不参与正文的测量与断行。 */
+.msg.marked{
+ --mark-size:clamp(35px,calc(var(--size) + 23px),46px);
+ /* 圆心在 40 单位画布的 (23,17)。随正文圆角调整压入量，放大字号时仍贴住气泡。 */
+ --mark-x:calc(var(--mark-size)*.575 - (var(--size) - 13px)*.4);
+ --mark-y:calc(var(--mark-size)*.425 - (var(--size) - 15px)*.32);
+ padding-top:var(--mark-y)
+}
+.marked .extras{margin-right:var(--mark-x);position:relative}
+.tapback{
+ position:absolute;left:calc(-1 * var(--mark-x));top:calc(-1 * var(--mark-y));
+ width:var(--mark-size);height:var(--mark-size);line-height:0;cursor:default;user-select:none;
+ transform-origin:72% 68%;z-index:1
+}
+.tapback svg{display:block;width:100%;height:100%;overflow:visible;pointer-events:none}
+.tapbackCloud{fill:var(--in);stroke:var(--bg)}
+.dark .tapbackCloud{fill:#353538}
+.newMark .tapback{animation:markIn .22s var(--spring)}
+@keyframes markIn{from{opacity:.2;transform:scale(.52)}}
+@media(forced-colors:active){
+ .tapback{forced-color-adjust:none}
+ .tapbackCloud{fill:Canvas!important;stroke:CanvasText}
+}
+.rowtime{font-size:11px;line-height:15px;font-variant-numeric:tabular-nums;position:absolute;bottom:calc(50% + 13px);width:56px;text-align:center;pointer-events:none}
+.receipt{display:flex;justify-content:flex-end;color:var(--secondary);margin:max(6px,calc(.46 * var(--size))) max(8px,calc(.75 * var(--size))) 1px 0}
+.receipt>:is(span,button){display:grid;place-items:center;width:24px;height:17px;position:relative}
+.receipt .symbol{width:16px;height:16px;stroke-width:2.8}
+.receipt button::after{content:"";position:absolute;inset:-4px}
+.receipt button:hover{color:var(--title);background:var(--hover);border-radius:8px}
+.msg.flash .bubble{animation:flash 1.65s ease-out}
+.msg.arrived .bubble{animation:arrive .25s var(--spring);transform-origin:bottom left}
+.msg.self.arrived .bubble{transform-origin:bottom right}
+#rows.searching .bubble{cursor:pointer}
+#rows.searching .msg{margin-top:7px}
+#rows.searching .stamp{margin:17px 0 10px}
+#rows.searching .batch:first-child>.stamp:first-child{margin-top:4px}
+mark{border-radius:3px;background:var(--mark);color:#312408}
+.msg.current .bubble{box-shadow:0 0 0 3px color-mix(in srgb,var(--action) 28%,transparent)}
+.msg.current mark{background:#ffbd35}
+#blank{position:absolute;inset:var(--top) 0 var(--bottom);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px 26px}
+#blank .portrait{width:70px;font-size:29px}
+#blank h1{font-size:22px;line-height:1.3;margin:13px 0 4px;max-width:100%;overflow-wrap:anywhere}
+#blank p{font-size:14px;color:var(--secondary);line-height:1.6;max-width:300px;margin:3px 0 7px}
+#blank>.symbol{width:42px;height:42px;color:var(--tertiary);stroke-width:1.55}
+
+#history .icon:hover{background:var(--hover)}
+.jump{position:fixed;z-index:4;bottom:calc(var(--bottom) + 6px);right:max(var(--gutter),calc(50% - var(--page)*.5 + var(--gutter)))}
+footer{bottom:0;padding:13px 16px 14px}
+.composeRow{display:flex;align-items:flex-end;gap:12px;max-width:calc(var(--page) - 24px);margin:auto;pointer-events:auto}
+#composer{display:flex;align-items:flex-end;flex:1;min-width:0;min-height:40px;padding:6px 6px 6px 16px;gap:8px}
+#composer:not([data-multiline]){border-radius:999px}
+.draftShell:has(+ #send[hidden]){margin-right:10px}
+.draftShell{flex:1;min-width:0}
+#draft{
+ width:100%;resize:none;display:block;min-height:28px;max-height:min(198px,29vh);height:28px;
+ --line:max(17px,1.2em);padding:max(0px,calc((28px - var(--line))/2)) 0;outline:none;line-height:var(--line);font-size:var(--size);
+ overflow:auto;user-select:text;overflow-wrap:anywhere;word-break:normal;caret-color:var(--action);color:var(--text);
+ text-shadow:0 0 1px var(--bg),0 0 2px color-mix(in srgb,var(--bg) 64%,transparent)
+}
+#draft::placeholder{color:var(--hint);opacity:1;text-shadow:none}
+@supports (field-sizing:content){
+ #draft{field-sizing:content;height:auto}
+}
+#send{
+ display:inline-grid;place-items:center;flex:none;width:38px;height:28px;border-radius:14px;color:#fff;
+ background-color:#0088ff;transition:background-color .12s,scale .12s
+}
+#send .symbol{display:block;width:19px;height:19px;stroke-width:3.1}
+#send:not(:disabled):hover{filter:brightness(.96)}
+#send:not(:disabled):active{scale:.93}
+#send:disabled:not([aria-busy=true]):not([data-success=true]){color:var(--secondary);background-color:var(--fill)}
+#send[aria-busy=true] svg{animation:spin .9s linear infinite}
+#meta{max-width:calc(var(--page) - 24px);margin:0 auto 6px;text-align:right;font-size:12px;font-weight:500;color:var(--secondary);font-variant-numeric:tabular-nums}
+.contextList{position:fixed;min-width:180px;max-width:calc(100vw - 14px);padding:6px;outline:0;z-index:9;overflow:visible}
+.contextList [role=menuitem]{border-radius:16px;cursor:pointer;font-size:14px;line-height:20px;display:flex;align-items:center;gap:10px;padding:9px 13px;outline:0}
+.contextList [role=menuitem][data-highlighted]{background-color:var(--hover)}
+.contextList .symbol{width:17px;height:17px}
+.menuStamp{display:block;font-size:12px;padding:4px 12px 2px;color:var(--secondary)}
+.toolMenu,.composeMenu{font-size:14px;text-shadow:0 .5px 1.5px rgb(255 255 255 / 24%)}
+.toolMenu .menuShortcut{opacity:.68}
+.dark :is(.toolMenu,.composeMenu){text-shadow:0 .5px 1.5px rgb(0 0 0 / 26%)}
+.dark .toolMenu .menuShortcut{opacity:.76}
+.deskNotices{top:calc(var(--top) + 8px)!important}
+.opaque [data-glass-popup]{background:var(--raised)}
+:is(#panel,#auxPanel,#confirm,.contextList,[data-glass-toast])>span[aria-hidden].pointer-events-none.absolute.inset-0{
+ box-shadow:0 4px 14px #00000010,0 1px 3px #00000008!important
+}
+/* Dialog 没有 tempo 属性，保留其原有弹簧曲线，只让缩放时间跟随 Quick。 */
+html[data-glass-tempo=quick] :is(#panel,#auxPanel,#confirm):not([data-ending-style]){transition-duration:.2s,var(--glass-swap-time,.25s)}
+.windowButtons button:focus-visible{background:var(--hover)}
+/* 同一块窗口中的三个页面共享一套内边距、标题高度和内容起点。 */
+:where(#panel,#auxPanel){
+ --sheet:#f2f2f7;--cell:#fff;--sheet-pad:16px;--row-pad:16px;--head-height:110px;--sheet-radius:34px;
+ width:min(408px,calc(100dvw - 28px));height:min(542px,calc(100dvh - 32px));max-height:calc(100dvh - 32px);
+ color:var(--text);border:0;border-radius:var(--sheet-radius)
+}
+.dark :is(#panel,#auxPanel){--sheet:#151517;--cell:#2c2c2e}
+:is(#panel,#auxPanel):not([data-glass-ready]){background:var(--sheet)}
+/* 先在矩形面板内取景，最后裁成连续圆角。模糊无法读到外层的遮罩和投影。 */
+.sheetClip{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:inherit}
+.sheet{position:absolute;inset:0;background:var(--sheet);isolation:isolate;will-change:opacity}
+.sheetClip::after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 .5px var(--separator)}
+.sheetHead{
+ position:absolute;inset:0 0 auto;z-index:2;pointer-events:none;padding:14px var(--sheet-pad) 0;
+ height:var(--head-height)
+}
+.sheetHead .scrollEdge{bottom:-12px}
+.sheet:has(>.panelContent.hasScroll) .scrollEdge{display:block}
+.sheetHead :is(#dismiss,#sections){pointer-events:auto}
+.panelTop{display:flex;align-items:center;justify-content:space-between;min-height:40px;margin-bottom:14px}
+#settingTitle{font-size:20px;line-height:25px;letter-spacing:normal;font-weight:600;padding-left:5px}
+#dismiss{height:40px;flex:none;color:var(--title);--glass-tint:var(--cell)}
+#sections{display:flex;align-items:center;width:100%}
+#panel [role=radiogroup]{background:color-mix(in srgb,var(--title) 6%,var(--sheet));max-width:100%}
+.dark #panel [role=radiogroup]{background:#2a2a2d}
+#panel [role=radio]{font-size:14px;font-weight:500;line-height:20px}
+#panel [role=radio][aria-checked=true]{color:var(--title)}
+#panel [role=radio]:not([aria-checked=true]){color:var(--secondary)}
+#panel [role=radio]:hover{color:var(--title)}
+#panel [data-glass-highlight]{box-shadow:0 1px 3px #00000009}
+.dark #font .text-neutral-500{color:var(--secondary)}
+.panelContent{
+ position:absolute;inset:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;overflow-anchor:none;
+ padding:calc(var(--head-height) + 16px) var(--sheet-pad) 22px;scroll-padding:calc(var(--head-height) + 14px) 0 18px;outline:none
+}
+.panelContent:focus-visible{outline:2px solid var(--action);outline-offset:-2px;border-radius:inherit}
+.panelContent::-webkit-scrollbar{display:none}
+.panelContent section{animation:tab .2s var(--decel);display:flex;flex-direction:column;align-items:stretch;gap:16px;min-width:0}
+.panelContent .settingGroup{background:var(--cell);border-radius:23px;padding:0 var(--row-pad);margin:0}
+.recipient{display:flex;align-items:center;gap:13px;padding:16px 0}
+.recipient .portrait{width:56px;font-size:23px}
+.recipient>div{flex:1;min-width:0;line-height:1.42}
+#confirmNumber{display:block;font-size:14px;line-height:20px;margin-top:3px;user-select:text;color:var(--secondary);overflow-wrap:anywhere}
+.routeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0;min-height:56px;position:relative}
+.routeRow::before,.option+.option::before,.pickerRow~.pickerRow::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--separator)}
+.routeRow>span{display:flex;align-items:center;gap:6px;min-width:0}
+.routeRow .symbol{width:17px;height:17px}
+#route{font-size:15px;line-height:20px;font-weight:500}
+#refresh{align-self:center;min-width:86px;padding-inline:15px;display:inline-flex;align-items:center;justify-content:center;font-weight:500;line-height:18px}
+#refresh:disabled{opacity:.8}
+.help{font-size:13px;line-height:18px;color:var(--secondary);margin:-8px var(--row-pad) 0}
+.pickerRow{position:relative;display:flex;align-items:center;justify-content:space-between;min-height:48px;gap:12px;font-size:15px;font-weight:500}
+.pickerLabel{flex:none;line-height:20px}
+.pickerButton{position:relative;display:inline-flex;min-width:0;gap:12px;align-items:center;justify-content:flex-end;min-height:32px;border-radius:9px}
+/* 静止时只显示文字和双箭头。Glass Menu 在展开和收回时由按钮和选单共同绘制同一片玻璃。 */
+.pickerButton>canvas{visibility:hidden}
+.pickerButton:is([aria-expanded=true],[data-glass-morphing])>canvas{visibility:visible}
+.pickerButton:disabled{opacity:.45}
+.pickerValue{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pickerArrows{display:grid;place-items:center;width:23px;height:23px;flex:none;border-radius:50%;background:color-mix(in srgb,var(--title) 7%,transparent)}
+.pickerArrows svg{width:13px;height:15px;stroke-width:1.85}
+.pickerButton:is(:hover,[aria-expanded=true]) .pickerArrows{background:color-mix(in srgb,var(--title) 13%,transparent)}
+.pickerButton:focus-visible{outline:2px solid var(--action);outline-offset:2px}
+/* 左侧对齐偏移 35px，右侧留 5px 内衬。沿双箭头垂直滑动时，指针仍在选项内。 */
+.pickerMenu{--picker-max:min(290px,calc(100vw - 24px));position:fixed;z-index:12;
+ min-width:clamp(124px,calc(var(--anchor-width,0px) + 40px),var(--picker-max));width:max-content;max-width:var(--picker-max);
+ padding:5px;outline:none;isolation:isolate;overflow:visible!important;scrollbar-width:none;
+ border:0;border-radius:14px;color:var(--text)}
+html .pickerMenu[data-glass-popup]>[data-glass-card-shadow]{box-shadow:0 0 0 .5px #0001,0 2px 6px #0000000b,0 8px 18px #00000019}
+html.dark .pickerMenu[data-glass-popup]>[data-glass-card-shadow]{box-shadow:0 0 0 .5px #0004,0 2px 7px #0002,0 8px 18px #0003}
+.pickerButton[aria-expanded=true] .pickerArrows{background:transparent}
+.pickerOptions{position:relative;outline:none;overflow:hidden auto;max-height:min(260px,calc(100dvh - 44px));overscroll-behavior:contain;scrollbar-width:thin}
+.pickerItem{position:relative;display:flex;align-items:center;padding:5px 16px 5px 30px;min-height:29px;line-height:19px;border-radius:9px;cursor:pointer;outline:none;font-size:15px;font-weight:500}
+.pickerItem>span:last-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pickerItem .symbol{position:absolute;left:8px;top:50%;translate:0 -50%;width:16px;height:16px;stroke-width:2.85}
+.pickerItem[data-highlighted],.pickerOptions:not(:has([data-highlighted])) .pickerItem[aria-selected=true]{background:#007aff;color:#fff}
+html [data-glass-popup][data-glass-off]{border:0;background-color:rgb(251 251 251 / 64%);backdrop-filter:blur(12px) saturate(112%)}
+html.dark [data-glass-popup][data-glass-off]{background-color:rgb(82 82 85 / 55%)}
+html.opaque [data-glass-popup][data-glass-off]{backdrop-filter:none;background:var(--raised)}
+#fontPreview{padding:15px 0 9px}
+#fontPreview span{display:block;max-width:100%}
+.dark #fontPreview span{background:#414145}
+#font{padding:4px 0 12px}
+/* RangeSlider sm 静止滑块为 132×68 个设计单位，轨道缩放为 8/32。
+   阴影在滑块正下方，拖动后立即交还原库，松开时等弹簧接近静止再显现。 */
+#font .cursor-grab::before{
+ content:"";pointer-events:none;position:absolute;top:50%;left:clamp(16.5px,var(--thumb-x),calc(100% - 16.5px));
+ translate:-50% -50%;width:33px;height:17px;border-radius:99px;
+ box-shadow:0 1.5px 6.5px rgb(0 0 0 / 14%),0 .25px 1px rgb(0 0 0 / 5%);
+ transition:opacity .16s .18s,left .16s var(--decel)
+}
+#font .cursor-grab:active::before{opacity:0;transition:none}
+#font input[type=range]{display:block;width:100%;margin-top:10px}
+.option{position:relative}
+.option>div,.basicOption{display:flex;width:100%;min-height:52px;padding:11px 0;align-items:center;justify-content:space-between;font-size:15px}
+.option label>span:first-child{font-size:15px;color:inherit;line-height:20px;font-weight:500}
+.basicOption input{appearance:auto;width:21px;height:21px}
+#quit{min-height:48px;font-size:15px;font-weight:500}
+.recipient{padding:0 0 4px}
+#confirmText{font-size:14px;line-height:1.5;margin-top:0}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes tab{from{opacity:.4;translate:0 3px}}
+@keyframes drop{from{opacity:0;transform:translateY(-7px) scale(.98)}}
+@keyframes arrive{from{opacity:.35;transform:translateY(5px) scale(.965)}}
+@keyframes flash{0%,27%{box-shadow:0 0 0 3.5px #6db6ff88}100%{box-shadow:0 0 0 7px transparent}}
+
+@media(max-width:460px){
+ .msg{gap:6px}.rowtime{width:50px;bottom:calc(50% + 15px)}
+ #top{padding-inline:9px}
+ #searchbar{gap:8px}
+ #query{font-size:14px}
+ footer{padding:12px 16px 16px}
+}
+@media(max-width:409px){
+ .rowtime{display:none}
+ #panel{--row-pad:13px}
+ .routeRow>span>.symbol{display:none}
+ #searchbar{width:calc(100% - 24px)}
+ #matches{font-size:11px}
+ .option label>span:first-child{font-size:14px}
+}
+@media(min-width:680px){
+ #top{padding:10px 10px 0 13px}
+ .batch:first-child>.stamp:first-child{margin-top:10px}
+ .bubble{max-width:min(71%,580px)}
+ .msg{margin-top:10px}
+ .msg.next{margin-top:4px}
+ .stamp{margin:17px 0 10px}
+ footer{padding:12px 10px 9px}
+}
+@media(min-width:840px){.rowtime{position:static;width:46px}}
+@media(max-height:585px){
+ #panel{--head-height:100px}
+ .sheetHead{padding-top:10px}
+ .panelTop{margin-bottom:10px}
+ #top{height:75px;padding-top:8px}
+ .identity{top:11px}
+ .face .portrait{width:38px;font-size:16px}
+ .namePlate{height:29px;font-size:14px;margin-top:-4px}
+ #upper{padding-bottom:6px}
+ #blank .portrait{width:40px;font-size:18px}
+ #blank h1{font-size:18px;margin-top:6px}
+ #blank p{font-size:13px}
+ #draft{max-height:22vh}
+ footer{padding-top:10px;padding-bottom:10px}
+ #searchbar{margin-top:8px}
+ .stamp{margin:13px 0 9px}
+}
+@media(prefers-contrast:more){
+ :root{--out:#0066d7;--out-low:#005cbf;--secondary:#464648;--hint:#64646a;--hairline:#0006}
+ :root.dark{--secondary:#ddd;--hint:#ddd;--hairline:#fff8}
+ .windowButtons .symbol{opacity:1}
+}
+.opaque .chatEdge{display:none}
+.opaque .sheet .sheetHead{background:var(--sheet)}
+.opaque .sheet .scrollEdge{display:none!important}
+.opaque :is(.barGlass,.namePlate,#composer):not([data-glass-ready]){background:var(--raised);backdrop-filter:none}
+.opaque :is(#upper,footer){background:var(--bg)}
+.resizeEdges{position:fixed;inset:0;z-index:12;pointer-events:none;app-region:no-drag;-webkit-app-region:no-drag}
+.resizeEdges i{position:absolute;display:block;pointer-events:auto;touch-action:none}
+.resizeEdges :is(.n,.s){left:12px;right:12px;height:4px;cursor:ns-resize}
+.resizeEdges :is(.e,.w){top:12px;bottom:12px;width:4px;cursor:ew-resize}
+.resizeEdges :is(.ne,.nw,.se,.sw){width:12px;height:12px}
+.resizeEdges :is(.ne,.sw){cursor:nesw-resize}
+.resizeEdges :is(.nw,.se){cursor:nwse-resize}
+.resizeEdges :is(.w,.nw,.sw){left:0}.resizeEdges :is(.e,.ne,.se){right:0}
+.resizeEdges :is(.n,.ne,.nw){top:0}.resizeEdges :is(.s,.se,.sw){bottom:0}
+.reduce *, .reduce *::before, .reduce *::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media(forced-colors:active){
+ [data-glass-host]>canvas,[data-glass-popup]>canvas,.msg.end .bubble:after{display:none}
+ html body [data-glass-host][data-glass-ready],html body [data-glass-popup],.bubble,.self .bubble,#fontPreview span,#send{background:Canvas!important;color:CanvasText!important;backdrop-filter:none;border:1px solid CanvasText!important}
+ .self .bubble,button[aria-selected=true],button[aria-checked=true]{background:Highlight;color:HighlightText}
+ button:focus-visible,.bubble:focus-visible{outline:2px solid Highlight}
+ .windowButtons .symbol{opacity:1}
+ .windowButtons button::before{background:ButtonFace;outline:1px solid ButtonText}
+ #draft::placeholder{color:GrayText}
+}

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.ico binary
+# Upstream snapshots are verified byte for byte by Client/build.mjs.
+Client/src/components/liquid-glass/** -text linguist-vendored
+App/Web/app.js linguist-generated
+App/Web/app.css linguist-generated
+App/Web/ThirdPartyNotices.txt linguist-generated

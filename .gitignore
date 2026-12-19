@@ -1,0 +1,34 @@
+# Build output
+bin/
+obj/
+publish/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.wixpdb
+*.msi
+*.exe
+*.dll
+*.pdb
+
+# Local settings and user data
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.pfx
+*.p12
+*.pem
+*.key
+*.ttc
+*.ttf
+*.otf
+*.woff*

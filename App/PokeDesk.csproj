@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>iLink</AssemblyName>
+    <RootNamespace>PokeDesk</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- 原生 HWND 直接承载 WebView2。保留 Dispatcher、剪贴板、辅助功能和托盘支持。 -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <ApplicationIcon Condition="Exists('Web/App.ico')">Web/App.ico</ApplicationIcon>
+    <StartupObject>PokeDesk.Program</StartupObject>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <Version>0.6.8</Version>
+    <Product>iLink</Product>
+    <Title>iLink</Title>
+    <Authors></Authors>
+    <Company></Company>
+    <Description>通过蓝牙收发 iPhone 信息并接收手机通知</Description>
+    <PublishTrimmed>false</PublishTrimmed>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.22" />
+    <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
+    <EmbeddedResource Include="Web/*" />
+    <EmbeddedResource Include="../Client/font-pages.json" LogicalName="PokeDesk.FontPages" />
+  </ItemGroup>
+</Project>
