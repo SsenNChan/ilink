@@ -1,4 +1,4 @@
-import {memo,useLayoutEffect,useRef,useState,type KeyboardEvent,type MouseEvent} from 'react'
+import {memo,startTransition,useLayoutEffect,useRef,useState,type KeyboardEvent,type MouseEvent} from 'react'
 import {Menu,MenuContent,MenuContextTrigger,MenuItem,MenuSeparator} from '@ui-sdk/react/menu'
 import {GlassButton} from '@/components/liquid-glass'
 import {ContextCard,Icon,Portrait} from './Controls'
@@ -156,7 +156,23 @@ function ScrollThumb(){
     }}/>
 }
 export function Messages(){
-  const v=useDesk('contact','page','hit','prefs','thread'),{contact,page,hit,prefs}=v
+  const v=useDesk('contact','page','hit','prefs','thread'),{contact,hit,prefs}=v
+  // 先排版一屏和向上的缓冲区。整页数据已在本地，滚动、搜索和定位不需要再请求。
+  const [first,setFirst]=useState(()=>{
+    const page=v.page
+    const count=Math.max(24,Math.ceil(innerHeight/(prefs.font*2.67))+8)
+    if(page.rows.length<=count||page.query||page.focus||page.newer||timeline.restore)return null
+    return {source:page,preview:{...page,rows:page.rows.slice(-count)}}
+  })
+  const page=first?.source===v.page?first.preview:v.page
+  useLayoutEffect(()=>{
+    if(!first)return
+    let idle=0
+    const frame=requestAnimationFrame(()=>{
+      idle=requestIdleCallback(()=>startTransition(()=>setFirst(null)),{timeout:120})
+    })
+    return ()=>{cancelAnimationFrame(frame);cancelIdleCallback(idle)}
+  },[first])
   const name=displayName(v)
   // 让浏览器自己的滚动坐标进入原库的采样键。固定控件每次滚动都能在下一次
   // requestAnimationFrame 读取新背景，不会命中静态背景 120 ms 的复用分支。
@@ -279,7 +295,7 @@ export function Messages(){
     <div id="history" role="log" tabIndex={0} aria-label={'与 '+name+' 的对话'} aria-live="off">
       {/* 弹窗和遮罩已从玻璃取景中排除。底层的聊天控件仍然需要采样消息。 */}
       {!empty?<div id="content" ref={observeChat} data-glass-skip={opaque(prefs)?'':undefined}>
-        {page.total>page.rows.length+(page.newer??0)&&<button id="older" className="plain" onClick={()=>post('more')}>{page.query?'加载更早的结果':'加载更早的消息'}</button>}
+        {page.total>v.page.rows.length+(page.newer??0)&&<button id="older" className="plain" onClick={()=>post('more')}>{page.query?'加载更早的结果':'加载更早的消息'}</button>}
         <Rows name={name} items={page.rows} hit={hit} term={page.query}/>
         {!!page.newer&&<button id="later" className="plain" onClick={()=>post('later')}>加载较新的消息</button>}
       </div>:<section id="blank">

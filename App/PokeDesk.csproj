@@ -14,7 +14,7 @@
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <Version>0.6.15</Version>
+    <Version>0.6.16</Version>
     <Product>iLink</Product>
     <Title>iLink</Title>
     <Authors></Authors>

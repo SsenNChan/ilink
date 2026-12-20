@@ -258,7 +258,7 @@ export function Panels(){
       <GlassDialogContent id="confirm" dim={.22} tint={opaque(prefs)?1:undefined}>
         <div className="recipient"><Portrait card={contact}/>
           <div><GlassDialogTitle id="confirmTitle">通过 iPhone 发送？</GlassDialogTitle>
-          <p id="confirmNumber">{contact.name&&contact.name+'　'}{prefs.number}</p></div>
+          <p id="confirmNumber">{contact.name&&contact.name+'　'}{contact.number}</p></div>
         </div>
         <GlassDialogDescription id="confirmText">iPhone 会自动选择发送线路。如果 iMessage 不可用，可能回退到国际短信并产生费用。</GlassDialogDescription>
         <GlassDialogFooter>

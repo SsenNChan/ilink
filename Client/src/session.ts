@@ -27,22 +27,22 @@ export type Overlay='new'|'details'|null
 type Directory={loading:boolean;rows:{name:string;number:string;photo?:string}[]}
 export type Filter='all'|'unread'
 export type Settings={wallpaper:number;theme:string;dark:boolean;pin:boolean;notify:boolean;
-  ctrlSend:boolean;tray:boolean;autoStart:boolean;acknowledged:boolean;number:string;font:number;
+  ctrlSend:boolean;tray:boolean;autoStart:boolean;acknowledged:boolean;font:number;
   transport:string;forward:boolean;preview:'hidden'|'sender'|'full';syncRead:boolean;chatMinimum:number;railWidth:number;sidebar:number;sidebarHidden:boolean;startPanel:boolean;reduceGlass:boolean;reduceMotion:boolean;systemMotion:boolean;highContrast:boolean}
 type Page={rows:Entry[];total:number;query:string;focus:number;newer?:number;partial?:boolean}
 type View={
-  wallpaperBusy:boolean;prefs:Settings;contact:Contact;link:Link;epoch:number;devices:Device[];maximize:boolean
-  thread:number;rev:number;canSend:boolean;address:string;threads:Thread[];phone:Phone;panelState:string;overlay:Overlay;directory:Directory
+  wallpaperBusy:boolean;prefs:Settings;contact:Contact&{number:string};link:Link;epoch:number;devices:Device[];maximize:boolean
+  thread:number;rev:number;canSend:boolean;threads:Thread[];phone:Phone;panelState:string;overlay:Overlay;directory:Directory
   filter:Filter;sidebarOpen:boolean;globalTerm:string;hits:GlobalHit[];looking:boolean;hasMoreHits:boolean
   page:Page;term:string;search:boolean;hit:number;section:Section|null;confirm:boolean
   draft:string;pending:string;composing:boolean;started:boolean;submitted:boolean
 }
 let view:View={
   wallpaperBusy:false,
-  prefs:{dark:false,font:16,theme:'system',transport:'bt',sidebar:302,systemMotion:true,number:''} as Settings,
+  prefs:{dark:false,font:16,theme:'system',transport:'bt',sidebar:302,systemMotion:true} as Settings,
   link:{code:'connecting',ready:false,title:'正在连接',detail:'正在检查 iPhone 连接。',via:'',canOpen:false},
-  contact:{name:'',photo:''},epoch:0,devices:[],maximize:false,
-  thread:-1,rev:0,canSend:false,address:'',threads:[],phone:{status:{code:'connecting',name:'',battery:null},apps:[]},
+  contact:{name:'',photo:'',number:''},epoch:0,devices:[],maximize:false,
+  thread:-1,rev:0,canSend:false,threads:[],phone:{status:{code:'connecting',name:'',battery:null},apps:[]},
   panelState:'',overlay:null,directory:{loading:false,rows:[]},filter:'all',sidebarOpen:false,
   globalTerm:'',hits:[],looking:false,hasMoreHits:false,
   page:{rows:[],total:0,query:'',focus:0},term:'',hit:-1,search:false,section:null,confirm:false,
@@ -64,7 +64,7 @@ export function change(next:Partial<View>){
   view={...view,...next}
   subscribers.forEach(fn=>fn())
 }
-export const displayName=(v:Pick<View,'contact'|'prefs'>)=>v.contact.name||v.prefs.number||'信息'
+export const displayName=(v:Pick<View,'contact'>)=>v.contact.name||v.contact.number||'信息'
 export const status=(link:Link)=>link.ready?'已连接':'未连接'
 export const opaque=(p:Settings)=>p.reduceGlass||p.highContrast||matchMedia('(prefers-reduced-transparency: reduce)').matches
 
@@ -169,7 +169,7 @@ export function settings(section:Section|null){
   if(section==='general')post('devices')
   if(!section)focus(view.search?'query':'draft')
 }
-let globalTimer=0,globalTicket=0
+let globalTimer=0,globalTicket=0,lastBrowse=-Infinity
 export function browse(term:string,composing=false){
   clearTimeout(globalTimer)
   const ticket=++globalTicket
@@ -177,7 +177,9 @@ export function browse(term:string,composing=false){
   if(view.looking||!query)post('globalSearch','')
   change({globalTerm:term,hits:[],looking:!!query,hasMoreHits:false})
   if(!query||composing)return
-  globalTimer=window.setTimeout(()=>post('globalSearch',query,{ticket,filter:view.filter,size:120}),55)
+  const now=performance.now()
+  globalTimer=window.setTimeout(()=>post('globalSearch',query,{ticket,filter:view.filter,size:120}),now-lastBrowse<100?45:0)
+  lastBrowse=now
 }
 export function moreHits(){
   if(view.looking||!view.hasMoreHits||!view.globalTerm.trim())return
@@ -230,7 +232,7 @@ export function toggleList(){
   if(!view.prefs.sidebarHidden||view.sidebarOpen){hideList();return}
   setting('sidebarHidden',false)
 }
-function threadChanged(x:{id:number;revision:number;anchor?:number;draft:string;number:string;address:string;name:string;photo:string;canSend:boolean;page?:Page}){
+function threadChanged(x:{id:number;revision:number;anchor?:number;draft:string;number:string;name:string;photo:string;canSend:boolean;page?:Page}){
   clearTimeout(saveTimer);clearTimeout(successTimer);clearTimeout(searchTimer);clearTimeout(globalTimer)
   pasteTarget=null;lastCompose=-Infinity;nextEarlier=0;lastSaved=x.draft
   if(opening===x.id)opening=-1
@@ -239,8 +241,8 @@ function threadChanged(x:{id:number;revision:number;anchor?:number;draft:string;
   const position=places.get(x.id)
   timeline.source=null
   timeline.restore=x.anchor&&position?.id==='m'+x.anchor?position:null
-  change({thread:x.id,filter,rev:x.revision,draft:x.draft,canSend:x.canSend,address:x.address,
-    prefs:{...view.prefs,number:x.number},contact:{name:x.name,photo:x.photo},
+  change({thread:x.id,filter,rev:x.revision,draft:x.draft,canSend:x.canSend,
+    contact:{name:x.name,photo:x.photo,number:x.number},
     term:'',hit:-1,search:false,confirm:false,pending:'',composing:false,submitted:false,
     page:x.page??{rows:[],total:0,query:'',focus:0},overlay:null,sidebarOpen:x.id<0,
     globalTerm:'',hits:[],looking:false,hasMoreHits:false})
@@ -290,7 +292,7 @@ export function searchFor(s:string,ime=false){
     if(!view.search)return
     timeline.restore=s.trim()?null:timeline.source
     post('search',s.trim())
-  },s.trim()?16:0)
+  },s.trim()&&view.page.total>500?16:0)
 }
 export function endSearch(id=0){
   clearTimeout(searchTimer);nextEarlier=0
@@ -346,18 +348,21 @@ function applyPrefs(p:Settings){
   change({prefs:p})
 }
 export function start(){
-  let initialized!:()=>void
-  const initial=new Promise<void>(resolve=>{initialized=resolve})
+  type Position={thread:number;cursor:number;scroll:number}|null
+  let initialized!:(position:Position)=>void
+  // 与宿主的最新一页同步。输入搜索词时界面可以暂时忽略新消息，下一次增量仍要基于最新数据。
+  let liveRows:Entry[]=[]
+  const initial=new Promise<Position>(resolve=>{initialized=resolve})
   bridge.addEventListener('message',e=>{
     const {type,value}=e.data
     switch(type){
       case 'startup':
         lastSaved=value.draft
         change({draft:value.draft,started:true,maximize:value.maximized})
-        initialized();break
+        initialized(value.position);break
       case 'settings':applyPrefs(value);break
       case 'wallpaperBusy':change({wallpaperBusy:value});break
-      case 'thread':threadChanged(value);break
+      case 'thread':liveRows=value.page?.rows??[];threadChanged(value);break
       case 'inbox':change({threads:value.rows});break
       case 'inboxPatch':{
         const rows:Thread[]=value.rows,order:number[]|null=value.order
@@ -392,7 +397,7 @@ export function start(){
         else settings(value)
         break
       case 'devices':change({devices:value});break
-      case 'contact':change({contact:value});break
+      case 'contact':change({contact:{...view.contact,...value}});break
       case 'connection':
         change({link:value.status,epoch:value.epoch})
         if(reconn&&reconn.epoch!==value.epoch&&value.status.code!=='connecting'){
@@ -401,7 +406,13 @@ export function start(){
           reconn=null
         }
         break
-      case 'messages':if(value.rev===view.rev)receivePage(value);break
+      case 'messages':{
+        if(value.rev!==view.rev)break
+        const rows=value.keep?liveRows.slice(value.drop,value.drop+value.keep).concat(value.rows):value.rows
+        if(!value.query)liveRows=rows
+        receivePage({...value,rows})
+        break
+      }
       case 'incoming':timeline.incoming(value);break
       case 'result':
         if(!view.pending||view.pending!==value.nonce)break
@@ -415,7 +426,17 @@ export function start(){
       case 'notice':note(value);break
       case 'paste':pasted(value);break
       case 'max':change({maximize:value});break
-      case 'flush':save();post('flushed',value);break
+      case 'flush':{
+        save()
+        // 宿主核对已保存的草稿，光标和滚动位置只在本次运行中保留。编辑选区、搜索等状态保留原页面。
+        const editor=input()
+        const idle=!view.section&&!view.overlay&&!view.confirm&&!view.pending&&!view.composing&&
+          !view.search&&!view.globalTerm&&(!view.sidebarOpen||view.thread<0)&&view.filter==='all'&&!places.size&&
+          !view.page.newer&&timeline.capture().bottom&&window.getSelection()?.isCollapsed&&
+          editor?.selectionStart===editor?.selectionEnd&&(!view.draft||editor?.value===view.draft)
+        post('flushed',value,{idle,draft:idle?view.draft:undefined,cursor:editor?.selectionStart,scroll:Math.round(editor?.scrollTop??0)})
+        break
+      }
       case 'active':if(!value){pasteTarget=null;save()}break
       case 'focus':if(!view.section&&!view.confirm&&!view.overlay&&document.documentElement.dataset.side!=='cover')focus(view.search?'query':'draft');break
     }

@@ -7,11 +7,29 @@ internal sealed class MessageBatch
     private readonly Dictionary<string,Observed> _cache=[];
     private readonly Dictionary<string,(bool Mine,long Due,int Retry)> _unavailable=[];
     internal readonly Dictionary<string,Observed> Current=[];
-    internal void Clear(){_cache.Clear();_unavailable.Clear();Current.Clear();}
+    private sealed record Completed(byte[] Inbox,byte[]? Sent,List<Observed> Items);
+    private Completed? _last;
+    internal void Clear(){_cache.Clear();_unavailable.Clear();Current.Clear();_last=null;}
+
+    internal async Task<(List<Observed> Items,bool More,bool MoreSent)> ReadListing(byte[] inbox,byte[]? sent,
+        Func<string,CancellationToken,Task<byte[]>> fetch,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // 只复用同一连接、同一组文件夹且字节完全相同的清单。仍向会话层交付已读状态和句柄。
+        if(_last is { } last&&(sent==null)==(last.Sent==null)&&inbox.AsSpan().SequenceEqual(last.Inbox)
+            &&sent.AsSpan().SequenceEqual(last.Sent))return (last.Items,false,false);
+        var rows=MapText.Filter(inbox);
+        if(sent!=null)rows.AddRange(MapText.Filter(sent,true));
+        var result=await Read(rows,sent!=null,fetch,ct);
+        if(!result.More&&_unavailable.Count==0&&inbox.Length+(sent?.Length??0)<=512*1024)
+            _last=new(inbox,sent,result.Items);
+        return result;
+    }
 
     internal async Task<(List<Observed> Items,bool More,bool MoreSent)> Read(IEnumerable<MapItem> listing,
         bool scannedSent,Func<string,CancellationToken,Task<byte[]>> fetch,CancellationToken ct)
     {
+        _last=null;
         var fresh=new List<Observed>();
         var keys=new HashSet<string>();
         var same=new Dictionary<(string Peer,string Identity),int>();

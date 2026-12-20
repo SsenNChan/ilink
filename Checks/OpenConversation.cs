@@ -7,6 +7,65 @@ namespace PokeDesk.Checks;
 
 internal static partial class Program
 {
+    private static async Task CheckParked(DeskWindow w,Sandbox sim,Func<string,Task<string>> js,Func<string,Task> wait)
+    {
+        var book=w.Connection.Book;
+        var live=w.View;
+        int epoch=w.Connection.Epoch;
+        async Task Park()
+        {
+            w.HideToTray();
+            for(int i=0;i<120&&!live.IsSuspended;i++)await Task.Delay(40);
+            if(!live.IsSuspended)throw new Exception("隐藏窗口没有休眠");
+        }
+        async Task Receive(int n)
+        {
+            sim.Inbox=[new Observed("bt","park-"+n,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),false,
+                "托盘批次 "+n,Handle:"B00"+n,Read:false)];
+            w.Connection.Signal();
+            for(int i=0;i<90&&book.Active?.Preview!="托盘批次 "+n;i++)await Task.Delay(35);
+            if(book.Active?.Preview!="托盘批次 "+n||book.Active.Unread==0)throw new Exception("后台同步异常");
+        }
+        await js("typeIn(draft,'未发出的草稿');draft.setSelectionRange(1,3)");
+        await Park();
+        if(w.ReleaseIdleView()||book.Current.Draft!="未发出的草稿")throw new Exception("忽略了草稿选区");
+        await Receive(1);await Receive(2);
+        if(!live.IsSuspended||sim.Seen.Count!=0||book.Active?.Unread!=2)throw new Exception("后台来信唤醒了页面或误读");
+        w.Reveal();
+        await wait("!document.hidden && draft.value==='未发出的草稿' && all('.bodyText').at(-1).textContent==='托盘批次 2'");
+        await wait("!one('.unreadDot')");
+        await js("typeIn(draft,'');$('find').click()");
+        await wait("$('query')");
+        await Park();
+        if(w.ReleaseIdleView())throw new Exception("搜索界面被释放");
+        w.Reveal();
+        await wait("!document.hidden && $('query')");
+        await js("$('cancelSearch').click();toBottom()");
+        await wait("!$('query')&&!$('latest')");
+        await js("typeIn(draft,'继续编辑这条草稿');draft.setSelectionRange(2,2)");
+        await Park();
+        if(book.Current.Draft!="继续编辑这条草稿"||!w.ReleaseIdleView())throw new Exception("未保存草稿或空闲窗口没有释放");
+        var seen=sim.Seen.Count;
+        await Receive(3);
+        if(sim.Seen.Count!=seen||w.PageReady.Task.IsCompleted)throw new Exception("释放页面后误读了新消息");
+        w.Route(-4);
+        await w.PageReady.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        for(int i=0;i<100;i++)
+        {
+            if(await w.View.ExecuteScriptAsync("!document.hidden && !!document.querySelector('#recipient') && [...document.querySelectorAll('.bodyText')].at(-1)?.textContent==='托盘批次 3'")=="true")break;
+            if(i==99)throw new Exception("重新创建页面后没有恢复内容或没有打开新建消息");
+            await Task.Delay(35);
+        }
+        await Task.Delay(180);
+        if(ReferenceEquals(live,w.View)||book.Active?.Unread!=1||sim.Seen.Count!=seen||sim.Sent!=0||w.Connection.Epoch!=epoch)
+            throw new Exception("重建窗口意外重连、发送或误读");
+        await w.View.ExecuteScriptAsync("document.querySelector('#auxPanel .auxClose').click()");
+        for(int i=0;i<100&&book.Active?.Unread!=0;i++)await Task.Delay(35);
+        if(book.Active?.Unread!=0)throw new Exception("恢复后没有清除未读");
+        if(await w.View.ExecuteScriptAsync("document.querySelector('#draft').value==='继续编辑这条草稿' && document.querySelector('#draft').selectionStart===2")!="true")
+            throw new Exception("未恢复草稿和光标位置");
+    }
+
     private static async Task CheckOpenConversation(DeskWindow w,Sandbox sim,Func<string,Task<string>> js,
         Func<string,Task> wait,Func<string,Task> check)
     {
@@ -32,11 +91,21 @@ internal static partial class Program
         await wait($"all('.msg').length===120&&$('older')&&!one(\"{row} .unreadDot\")");
         await Until(()=>book.Get(id)?.Unread==0&&sim.Seen.Any(x=>x.Handle=="A001"),"首屏外的消息未标为已读");
         await check("!one('#rows').innerText.includes('历史消息 0')&&!!one('.unreadDot')");
-        await js("pane.scrollTop=120;pref('syncRead',false)");
+        await js("""
+            pane.scrollTop=120;pref('syncRead',false);
+            window.deltaRows=[];
+            chrome.webview.addEventListener('message',e=>{
+              if(e.data.type==='messages'){
+                const {drop,keep,rows}=e.data.value;
+                deltaRows.push([drop,keep,rows.length]);
+              }
+            });
+            """);
         await wait("!!$('latest')");
         var fresh=new Observed("bt","fresh",now+1000,false,"当前页新消息",peer,Handle:"A002",Read:false);
         Receive(fresh);
         await wait("all('.msg .bodyText').at(-1)?.textContent==='当前页新消息'");
+        await check("deltaRows.some(([drop,keep,count])=>drop===1&&keep===119&&count===1)&&all('.msg').length===120");
         await check($"!one(\"{row} .unreadDot\")&&pane.scrollTop<300");
         if(sim.Seen.Any(x=>x.Handle=="A002"))throw new Exception("关闭同步仍然回写");
         await js("pref('syncRead',true)");

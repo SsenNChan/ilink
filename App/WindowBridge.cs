@@ -10,6 +10,7 @@ internal sealed partial class DeskWindow
     private int _limit=History.PageSize;
     private int _beforeSearch=History.PageSize;
     private long _through,_focus;
+    private IReadOnlyList<Entry>? _liveRows;
     private CancellationTokenSource? _pageRequest;
     private CancellationTokenSource? _searchWork;
     private Task _prepared=Task.CompletedTask;
@@ -17,6 +18,8 @@ internal sealed partial class DeskWindow
     private bool _handlingSend;
     private string? _lastNonce;
     private string? _draft;
+    private sealed record DraftPosition(int Thread,int Cursor,int Scroll);
+    private DraftPosition? _draftPosition;
     private bool? _reduced;
     private readonly HashSet<string> _deviceChoices=[];
     private readonly TextClipboard _clipboard=new();
@@ -30,10 +33,11 @@ internal sealed partial class DeskWindow
     private void PublishState()
     {
         UpdateTray();
-        Tell("connection",new { status=_connection.State,epoch=_connection.Epoch });
         TrackContact();
-        if(_ready&&_book.ActiveId!=_shown)ShowThread();
-        if(_ready)PublishFeed();
+        if(!_ready||_parked){QueueCard();return;}
+        Tell("connection",new { status=_connection.State,epoch=_connection.Epoch });
+        if(_book.ActiveId!=_shown)ShowThread();
+        PublishFeed();
     }
     private void PublishPrefs()
     {
@@ -49,7 +53,7 @@ internal sealed partial class DeskWindow
             wallpaper=_wallpaper,
             chatMinimum=Preferences.ChatMinimum,railWidth=Preferences.RailWidth,
             systemMotion=SystemParameters.ClientAreaAnimation, highContrast=SystemParameters.HighContrast,
-            dark=IsDark(),number=_book.Active is { } d?Address.Display(d.Number):""
+            dark=IsDark()
         });
     }
     // 原版组件通过媒体查询读取动态偏好。只覆盖当前窗口，关闭时恢复系统偏好。
@@ -67,16 +71,26 @@ internal sealed partial class DeskWindow
     private void PublishMessages()
     {
         if (!_ready) return;
+        if(_parked){_messagesChanged=true;return;}
         _pageRequest?.Cancel();
         _pageRequest=null;
         if(_shown<0){Tell("messages",new{rows=Array.Empty<Entry>(),total=0,query="",focus=0,newer=0,rev=_revision});return;}
         if(_query.Length>0||_through!=0||_limit>History.PageSize||_focus!=0)
         {
+            _liveRows=null;
             _=LoadPage(_query,_limit,_through,_focus);
             return;
         }
         var rows=_history.Get(_query,_limit,out int total);
-        Tell("messages",new{ rows,total,query=_query,focus=0,newer=0,rev=_revision });
+        // 最新一页一般只追加一条，或更新最后一条的发送状态。复用仍然相同的连续区间。
+        int drop=0,keep=0;
+        if(_liveRows is {Count:>0} previous&&rows.Count>0)
+        {
+            while(drop<previous.Count&&previous[drop].Id!=rows[0].Id)drop++;
+            while(keep<rows.Count&&drop+keep<previous.Count&&previous[drop+keep]==rows[keep])keep++;
+        }
+        _liveRows=rows;
+        Tell("messages",new{rows=keep>0?rows.Skip(keep):rows,drop,keep,total,query="",focus=0,newer=0,rev=_revision});
     }
     private async Task LoadPage(string query,int limit,long through,long focus)
     {
@@ -170,7 +184,8 @@ internal sealed partial class DeskWindow
                     _searchWork?.Cancel();
                     _query="";_through=_focus=0;_beforeSearch=_limit=History.PageSize;
                     PublishPrefs();PublishState();ShowThread();
-                    Tell("startup",new{draft=_draft??=_history.Draft, maximized=WindowState==WindowState.Maximized});
+                    Tell("startup",new{draft=_draft??=_history.Draft,position=_draftPosition,maximized=WindowState==WindowState.Maximized});
+                    _draftPosition=null;
                     break;
                 case "ready":
                     if(_oldTapbacks.IsCompleted&&_session!.Store.HasOldTapbacksToCheck)_oldTapbacks=IndexOldTapbacks();
@@ -178,8 +193,19 @@ internal sealed partial class DeskWindow
                     Tell("panelState",_panelState);
                     PageReady.TrySetResult();
                     if(_queuedRoute!=-1){int destination=_queuedRoute;_queuedRoute=-1;Route(destination);}
+                    if(_pendingFailure!=null){Tell("notice",_pendingFailure);_pendingFailure=null;}
+                    SetVisibility();
                     break;
-                case "flushed": if(Num(data)==_flushId)_flush?.TrySetResult();break;
+                case "flushed":
+                    if(_flush!=null&&Num(data)==_flushId)
+                    {
+                        _canRelease=On(data,"idle")&&Num(data,"rev")==_revision&&Num(data,"thread")==_shown
+                            &&Str(data,"draft")==_draft;
+                        _draftPosition=_canRelease&&_draft is {Length:>0}
+                            ?new(_shown,Num(data,"cursor"),Num(data,"scroll")):null;
+                        _flush.TrySetResult();
+                    }
+                    break;
                 case "paste":
                     if (!_isolated && IsActive && !_handlingSend && Num(data)>0)
                     {

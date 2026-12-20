@@ -80,6 +80,12 @@ internal static partial class Program
             book.Modify(n1,"unread");book.Seen(n1,new System.Collections.Generic.HashSet<long>{book.Store(n1).LocalId(left)});
             verify(book.Get(n1)!.Unread==1,"手动未读被自动回执抹去");
             verify(book.Select(n1)&&book.Active!.Unread==0&&!book.Select(90001),"会话切换异常");
+            book.Select(n2,deferSelection:true);
+            verify(book.ActiveId==n2&&db.ReadConfig<CurrentDialog>("current-dialog")?.Id==n1,"切换会话不应阻塞等待写入");
+            book.Select(n1,deferSelection:true);book.Select(n2,deferSelection:true);
+            book.PersistSelection();
+            verify(new Inbox(db,"first").ActiveId==n2,"重启未恢复最后选中的会话");
+            book.Select(n1);
             book.Draft(n1,"草稿一");book.Draft(n2,"草稿二");
             var originalRows=book.Rows();
             book.Draft(n1,"第一行\r\n第二行");
@@ -221,6 +227,26 @@ internal static partial class Program
         stop.Cancel();
         try{await batch.Read(rows,true,Read,stop.Token);throw new Exception("取消后仍继续查询");}
         catch(OperationCanceledException){verify(attempts==68,"取消后仍读取了手机");}
+        byte[] Xml(string read)=>Encoding.UTF8.GetBytes($"<MAP-msg-listing><msg handle='63' datetime='20261217T101112' sender_addressing='13800000001' read='{read}'/></MAP-msg-listing>");
+        var unread=await batch.ReadListing(Xml("no"),null,Read,default);
+        var cached=await batch.ReadListing(Xml("no"),null,Read,default);
+        verify(ReferenceEquals(cached.Items,unread.Items)&&batch.Current["63"].Read==false,"相同清单未复用读状态");
+        var read=await batch.ReadListing(Xml("yes"),null,Read,default);
+        verify(read.Items.Single().Read==true&&batch.Current["63"].Read==true&&attempts==69,"手机已读变化未更新或重复读取正文");
+        batch.Clear();
+        await batch.ReadListing(Xml("yes"),null,Read,default);
+        verify(attempts==70,"重连后复用了上一会话清单");
+        var series=Encoding.UTF8.GetBytes("<MAP-msg-listing>"+string.Concat(Enumerable.Range(100,33).Select(i=>
+            $"<msg handle='{i}' datetime='20261217T101112' sender_addressing='13800000001'/>"))+"</MAP-msg-listing>");
+        var partial=await batch.ReadListing(series,null,Read,default);
+        var complete=await batch.ReadListing(series,null,Read,default);
+        verify(partial.More&&partial.Items.Count==32&&!complete.More&&complete.Items.Count==33&&attempts==103,
+            "未完成的清单错误命中缓存");
+        var sent=Encoding.UTF8.GetBytes("<MAP-msg-listing><msg handle='205' datetime='20261217T101119' recipient_addressing='13800000001'/></MAP-msg-listing>");
+        var combined=await batch.ReadListing(series,sent,Read,default);
+        var incomingOnly=await batch.ReadListing(series,null,Read,default);
+        verify(combined.Items.Count==34&&combined.Items[^1].Mine&&incomingOnly.Items.Count==33&&attempts==104,
+            "切换收发件扫描范围后清单缓存失效");
     }
 
     private static void CheckLongInbox(string directory,Action<bool,string> verify)
@@ -255,6 +281,12 @@ internal static partial class Program
             verify(matches.Length==120&&matches[0].Body.EndsWith("383")&&matches[^1].Body.EndsWith("265")&&
                 matches[83].Body.EndsWith("插入"),"全局搜索没有按时间合并多个会话");
             verify(inbox.Search("最早的记录",default).Length==1&&inbox.Search("搜索用例",default,limit:500).Length==384,"翻页漏掉较早的命中");
+            var dialog=inbox.Ensure("12306");
+            var before=inbox.Current.Get("",History.PageSize,out int total);
+            verify(inbox.ReleaseIdlePages()==384-History.PageSize&&inbox.Current.Count==total,"托盘未释放旧页或误删了历史");
+            verify(inbox.Current.Get("",History.PageSize,out _).SequenceEqual(before)&&inbox.PhotoFile(inbox.PhotoSource(dialog))!=null,
+                "托盘恢复后最新一页或头像有误");
+            verify(inbox.Search("最早的记录",default).Length==1&&inbox.Search("搜索用例",default,limit:500).Length==384,"托盘释放后无法复查旧消息");
             using var canceled=new CancellationTokenSource();canceled.Cancel();
             try{inbox.Search("记录",canceled.Token);throw new Exception("没有取消搜索");}
             catch(OperationCanceledException){verify(true,"搜索已取消");}

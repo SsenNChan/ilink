@@ -136,7 +136,19 @@ internal sealed partial class Inbox
             return item;
         }
     }
-    internal bool Select(int id)
+    internal void PersistSelection()
+    {
+        lock(Sync)RememberActive();
+    }
+    internal int ReleaseIdlePages()
+    {
+        lock(Sync)
+        {
+            _photos.Clear();
+            return _root.ReleaseIdlePages();
+        }
+    }
+    internal bool Select(int id,bool deferSelection=false)
     {
         lock(Sync)
         {
@@ -145,7 +157,7 @@ internal sealed partial class Inbox
             if(d.ManualUnread)_items[id]=d with{ManualUnread=false};
             Refresh(id,false);
             if(!ReferenceEquals(d,_items[id]))Save();
-            else RememberActive();
+            else if(!deferSelection)RememberActive();
             return true;
         }
     }

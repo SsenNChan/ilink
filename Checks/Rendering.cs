@@ -103,21 +103,26 @@ internal static partial class Program
             return new DateTimeOffset(DateTime.Today.AddDays(-daysAgo)).ToUnixTimeMilliseconds()+1000L*seconds;
         }
         data.Import(samples.Select((m,i)=>new Observed("demo","item"+i,SampleTime(i,m.Seconds),m.Out,m.Text)));
-        using var launch=new Launch(existing:data,transport:()=>sim,profile:Path.Combine(root,"TestWindow"));
         bool trayStart=Environment.GetEnvironmentVariable("POKEDESK_CHECK_TRAY")=="1";
-        var w=new DeskWindow(launch,trayStart);
+        using var launch=new Launch(existing:data,transport:()=>sim,profile:Path.Combine(root,"TestWindow"),startInTray:trayStart);
+        var w=new DeskWindow(launch);
         int result=1;
         async Task RunChecks(){
             var errors=new List<string>();
             try
             {
-                await w.PageReady.Task.WaitAsync(TimeSpan.FromSeconds(18));
                 if(trayStart)
                 {
-                    if(await w.View.ExecuteScriptAsync("document.hidden && !!document.getElementById('draft')")!="true")
-                        throw new Exception("托盘启动意外显示窗口或未准备好输入框");
+                    bool created=false;
+                    w.BrowserCreated+=_=>created=true;
+                    var session=await launch.Ready;
+                    for(int i=0;i<100&&!session.Connection.State.Ready;i++)await Task.Delay(40);
+                    if(!session.Connection.State.Ready||created||IsWindowVisible(w.Handle))
+                        throw new Exception("托盘启动未连接，或提前创建了聊天界面");
                     await CheckTrayResume(w,sim);
+                    if(created||w.PageReady.Task.IsCompleted)throw new Exception("后台来信意外创建了浏览器");
                     w.Route(-4);
+                    await w.PageReady.Task.WaitAsync(TimeSpan.FromSeconds(18));
                     for(int i=0;i<55;i++){
                         if(await w.View.ExecuteScriptAsync("!document.hidden && !!document.getElementById('recipient')")=="true")break;
                         await Task.Delay(80);
@@ -134,6 +139,7 @@ internal static partial class Program
                     Console.WriteLine("TRAY START PASS");
                     result=0;return;
                 }
+                await w.PageReady.Task.WaitAsync(TimeSpan.FromSeconds(18));
                 if(Environment.GetEnvironmentVariable("POKEDESK_CHECK_FRAME")=="1")
                 {
                     await CheckFrameRestore(w);
@@ -326,6 +332,12 @@ internal static partial class Program
                     await Wait("['main','#upper','footer','#sidebar','#panel'].every(s=>scheme(s)==='light') && $('composer').dataset.glassTone==='light'");
                     if(data.HasWallpaper()||errors.Count>0)throw new Exception("背景重置或渲染出错 "+string.Join("\n",errors.Take(3)));
                     Console.WriteLine("WALLPAPER PASS");
+                    result=0;return;
+                }
+                if(Environment.GetEnvironmentVariable("ILINK_CHECK_PARKED")=="1")
+                {
+                    await CheckParked(w,sim,Js,Wait);
+                    Console.WriteLine("PARKED PASS");
                     result=0;return;
                 }
                 if(Environment.GetEnvironmentVariable("POKEDESK_CHECK_READ")=="1")

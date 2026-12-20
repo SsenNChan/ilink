@@ -107,7 +107,7 @@ internal sealed partial class DeskWindow : Forms.NativeWindow
     }
     private void ShowFrame()
     {
-        if(_startInTray){SetupTray();return;}
+        if(_launch.StartInTray){SetupTray();return;}
         ShowWindow(Handle,_isolated?4:5);
         InvalidateRect(Handle,0,true);
         UpdateWindow(Handle);
@@ -119,9 +119,72 @@ internal sealed partial class DeskWindow : Forms.NativeWindow
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
     }
 
+    private CancellationTokenSource? _hideDelay;
+    private bool _parked,_messagesChanged,_canRelease;
     private void SetVisibility()
     {
-        if(_controller!=null&&!_exiting)_controller.IsVisible=IsVisible&&WindowState!=WindowState.Minimized;
+        if(_controller==null||_exiting)return;
+        bool visible=IsVisible&&WindowState!=WindowState.Minimized;
+        if(_controller.IsVisible!=visible)_controller.IsVisible=visible;
+        if(!visible)
+        {
+            _chatVisible=false;
+            if(!_parked&&_hideDelay==null&&PageReady.Task.IsCompletedSuccessfully)_=SuspendWhenHidden();
+            return;
+        }
+        _hideDelay?.Cancel();
+        _hideDelay=null;
+        if(!_parked)return;
+        // IsVisible=true 会恢复 WebView。只递交隐藏期间的最终快照，避免逐条回放整页气泡。
+        _parked=false;
+        _draftPosition=null;
+        PublishState();
+        PublishInbox();
+        if(_messagesChanged){_messagesChanged=false;PublishMessages();}
+    }
+    private async Task SuspendWhenHidden()
+    {
+        using var delay=new CancellationTokenSource();
+        _hideDelay=delay;
+        try
+        {
+            // 快速切回时保留热页面；停留在托盘时先提交草稿，再让渲染进程休眠。
+            await Task.Delay(1500,delay.Token);
+            _canRelease=false;
+            await FlushDraft();
+            if(_exiting||delay.IsCancellationRequested||_controller!.IsVisible)return;
+            _parked=true;
+            await View.TrySuspendAsync();
+            if(!_canRelease||IsVisible)return;
+            await Task.Delay(TimeSpan.FromMinutes(2),delay.Token);
+            ReleaseIdleView();
+        }
+        catch(OperationCanceledException) when(delay.IsCancellationRequested) { }
+        catch(COMException) { /* 窗口恢复或运行时拒绝休眠时仍可合并后台更新。 */ }
+        finally{if(_hideDelay==delay)_hideDelay=null;}
+    }
+    // 长驻托盘且无临时操作时只销毁页面，保留蓝牙会话、原生通知、数据库和窗口。
+    internal bool ReleaseIdleView()
+    {
+        if(_exiting||!_parked||!_canRelease||IsVisible||_handlingSend||_changingWallpaper||_pageRequest!=null)return false;
+        _hideDelay?.Cancel();
+        _hideDelay=null;
+        _ready=_parked=_messagesChanged=_canRelease=false;
+        _viewDeferred=true;
+        _shown=-2;
+        _liveRows=null;
+        _publishedRows=null;
+        _summaries.Clear();
+        _directory=null;
+        _viewport=default;
+        PageReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        View.WebMessageReceived-=Receive;
+        _view=null;
+        _controller!.Close();
+        _controller=null;
+        if(_finding==null&&_prepared.IsCompleted&&_oldTapbacks.IsCompleted&&!_connection.Sending)
+            _book.ReleaseIdlePages();
+        return true;
     }
 
     private void FitWorkArea()

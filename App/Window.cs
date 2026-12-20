@@ -16,7 +16,8 @@ internal sealed partial class DeskWindow
     private Settings _settings=>_session!.Settings;
     private Conversation _connection=>_session!.Connection;
     private readonly bool _isolated;
-    private bool _exiting, _ready, _startInTray;
+    private bool _exiting, _ready;
+    private bool _viewDeferred;
     private TaskCompletionSource? _flush;
     private int _flushId;
     private int _badge;
@@ -29,14 +30,15 @@ internal sealed partial class DeskWindow
 
     internal bool DwmFrameApplied { get; private set; }
     internal bool StartFailed { get; private set; }
-    internal TaskCompletionSource PageReady { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource PageReady { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Conversation Connection => _connection;
     private static Stream Resource(string name) =>
         typeof(DeskWindow).Assembly.GetManifestResourceStream("PokeDesk.Web."+name) ?? throw new FileNotFoundException(name);
 
-    internal DeskWindow(Launch launch,bool startInTray=false)
+    internal DeskWindow(Launch launch)
     {
-        _launch=launch;_startInTray=startInTray;
+        _launch=launch;
+        _viewDeferred=launch.StartInTray;
         _isolated=launch.Isolated;
         if(!_isolated)_queuedRoute=Program.InitialRoute;
         // 先交给 WebView2 一个不可见的原生父窗口，允许浏览器与数据库同时初始化。
@@ -54,6 +56,7 @@ internal sealed partial class DeskWindow
         _connection.Readable+=id=>Ui(()=>ReadOpenConversation(id));
         PrepareNotifications();
         _contactTimer.Tick+=(_,_)=>RefreshContactIfDue();
+        _selectionTimer.Tick+=(_,_)=>{_selectionTimer.Stop();_selectionWrite=SaveSelection();};
         _connection.Changed+=incoming=>Ui(()=>{
             PublishInbox();
             if(incoming.Thread==_shown)
@@ -67,6 +70,7 @@ internal sealed partial class DeskWindow
         if(!_isolated)StartRetention();
         _connection.Start();
         ShowFrame();
+        if(_launch.StartInTray)PublishInbox();
     }
 
     private bool IsDark()
@@ -131,10 +135,10 @@ internal sealed partial class DeskWindow
         }
         return null;
     }
-    public void RequestReveal()=>Ui(Reveal);
     public void Reveal()
     {
         if (_exiting||_session==null) return;
+        EnsureView();
         if (!IsVisible)ShowWindow(Handle,_isolated?4:5);
         if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal;
         SetVisibility();
@@ -166,7 +170,7 @@ internal sealed partial class DeskWindow
     // Alt+F4 和托盘退出不经过网页的关闭按钮。等候输入框先提交最后一段草稿。
     internal async Task FlushDraft()
     {
-        if(_exiting||!_ready||!PageReady.Task.IsCompletedSuccessfully||_handlingSend)return;
+        if(_exiting||_parked||!_ready||!PageReady.Task.IsCompletedSuccessfully||_handlingSend)return;
         if(_flush!=null){await _flush.Task;return;}
         var ack=_flush=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Tell("flush",++_flushId);
@@ -191,6 +195,9 @@ internal sealed partial class DeskWindow
         if (_exiting) return;
         if (_handlingSend||_session?.Connection.Sending==true) { Tell("notice","正在提交消息，请稍后退出。"); return; }
         _exiting=true;
+        bool saveSelection=_selectionTimer.IsEnabled;
+        _selectionTimer.Stop();
+        _hideDelay?.Cancel();
         _retention?.Stop();
         _alerts.Dispose();
         _clipboard.Cancel();
@@ -203,7 +210,10 @@ internal sealed partial class DeskWindow
         SavePosition();
         if (_tray!=null) _tray.Visible=false;
         ShowWindow(Handle,0);SetVisibility();
-        try { if(_session!=null)await _connection.DisposeAsync();
+        try {
+            await _selectionWrite;
+            if(saveSelection)await SaveSelection();
+            if(_session!=null)await _connection.DisposeAsync();
             await restoreCard;
             try{await _watchTask.WaitAsync(TimeSpan.FromSeconds(2));}catch{}
         }
@@ -218,20 +228,35 @@ internal sealed partial class DeskWindow
 
     private async Task<(CoreWebView2Environment,CoreWebView2Controller)> CreateBrowser()
     {
-        var env=await _launch.Browser;
+        var env=await _launch.TakeBrowser();
         if(_exiting||StartFailed)throw new OperationCanceledException();
         var controller=await env.CreateCoreWebView2ControllerAsync(Handle);
         if(_exiting||StartFailed){controller.Close();throw new OperationCanceledException();}
         return (env,controller);
     }
+    private void EnsureView()
+    {
+        if(!_viewDeferred||_session==null)return;
+        _viewDeferred=false;
+        UpdateFrame();
+        _=StartView();
+    }
     private async Task StartView()
     {
-        var browser=CreateBrowser();
+        var browser=_viewDeferred?null:CreateBrowser();
         try
         {
-            var local=await _launch.Ready;
-            if (_exiting) return;
-            BeginSession(local);
+            if(_session==null)
+            {
+                var local=await _launch.Ready;
+                if (_exiting) return;
+                BeginSession(local);
+            }
+            if(browser==null)
+            {
+                if(_queuedRoute!=-1)EnsureView();
+                return;
+            }
             var (env,controller)=await browser;
             if(_exiting){controller.Close();return;}
             _controller=controller;
@@ -271,7 +296,7 @@ internal sealed partial class DeskWindow
                     try
                     {
                         var photo=await ImageResource(path);
-                        if(_exiting)return;
+                        if(_exiting||view!=_view)return;
                         if(photo is { } image)
                         {
                             e.Response=env.CreateWebResourceResponse(new MemoryStream(image.Bytes,false),200,"OK",
@@ -280,7 +305,7 @@ internal sealed partial class DeskWindow
                         }
                     }
                     catch(Exception){ if(_exiting)return; /* 损坏的联系人图片只回退到首字头像。 */ }
-                    if(!_exiting)e.Response=env.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");
+                    if(!_exiting&&view==_view)e.Response=env.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");
                     return;
                 }
                 if(e.Request.Uri.StartsWith(Origin+"Han1-",StringComparison.Ordinal) && e.Request.Method=="GET"
@@ -291,7 +316,7 @@ internal sealed partial class DeskWindow
                     Stream? file;
                     try{file=await _launch.Font(page);}
                     catch(Exception){file=null;}
-                    if(_exiting){file?.Dispose();return;}
+                    if(_exiting||view!=_view){file?.Dispose();return;}
                     e.Response=file==null
                         ?env.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store")
                         :env.CreateWebResourceResponse(file,200,"OK","Content-Type: font/ttf\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
@@ -315,7 +340,7 @@ internal sealed partial class DeskWindow
             view.WebMessageReceived+=Receive;
             view.ProcessFailed+=(_,e)=>
             {
-                if(_exiting) return;
+                if(_exiting||view!=_view) return;
                 if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited) { _ready=false; view.Reload(); }
                 else if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited) _=Exit();
             };
@@ -334,7 +359,7 @@ internal sealed partial class DeskWindow
             if(_exiting)return;
             StartFailed=true;
             PageReady.TrySetException(e);
-            if(_controller==null)
+            if(_controller==null&&browser!=null)
             {
                 if(browser.IsCompletedSuccessfully)browser.Result.Item2.Close();
                 else _=browser.ContinueWith(t=>{_ = t.Exception;},CancellationToken.None,

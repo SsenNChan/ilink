@@ -58,18 +58,18 @@ internal sealed class Direct(Func<string> bound, Action<string> bind, Action wak
                 _basic=true;
                 xml=await map.List(token,true);
             }
-            var selected=MapText.Filter(xml);
+            byte[]? sent=null;
             bool scanSent=!_noSent&&(_lastSentScan==0||Environment.TickCount64-_lastSentScan>=12000);
             if(scanSent)
             {
                 try
                 {
-                    selected.AddRange(MapText.Filter(await map.List(token,_basic,"sent"),true));
+                    sent=await map.List(token,_basic,"sent");
                     _lastSentScan=Environment.TickCount64;
                 }
-                catch(ObexException){_noSent=true;}
+                catch(ObexException){_noSent=true;sent=[];}
             }
-            var (fresh,more,moreSent)=await _batch.Read(selected,scanSent,map.ReadBody,token);
+            var (fresh,more,moreSent)=await _batch.ReadListing(xml,sent,map.ReadBody,token);
             if(moreSent)_lastSentScan=0;
             if(more)wake();
             _marked.RemoveWhere(key=>!Current.TryGetValue(key.Handle,out var now)||now.Identity!=key.Identity||now.Peer!=key.Peer||now.Read==true);

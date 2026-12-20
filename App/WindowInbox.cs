@@ -12,6 +12,8 @@ internal sealed partial class DeskWindow
     internal int Revision=>_revision;
     private bool _chatVisible;
     private Dialog[]? _publishedRows;
+    private readonly System.Windows.Threading.DispatcherTimer _selectionTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
+    private Task _selectionWrite=Task.CompletedTask;
     private readonly Dictionary<int,Dialog> _summaries=[];
     private object Summary(Dialog d)=>new{d.Id,d.Number,d.Name,d.At,d.Preview,d.Mine,d.Pinned,d.Muted,
         d.Unread,d.HasDraft,draftLine=_book.DraftLine(d),photo=_book.PhotoSource(d),d.LastId};
@@ -22,7 +24,7 @@ internal sealed partial class DeskWindow
         if(_ready&&ReferenceEquals(rows,_publishedRows))return;
         _badge=rows.Where(d=>!d.Muted).Sum(d=>d.Unread);
         UpdateTray();
-        if(_ready)
+        if(_ready&&!_parked)
         {
             bool reset=_publishedRows==null||_publishedRows.Length>0&&_publishedRows[0].Device!=_book.Device;
             if(reset)_summaries.Clear();
@@ -61,9 +63,10 @@ internal sealed partial class DeskWindow
         // 普通切换一次递交标题、草稿和最新一页，避免出现前一帧的空白对话。
         int total=0,newer=0;
         var rows=d==null?Array.Empty<Entry>():message>0?null:_history.GetPage("",History.PageSize,_through,out total,out newer);
+        _liveRows=_through==0?rows:null;
         PublishInbox();
         Tell("thread",new{id=_shown,revision=_revision,anchor,draft=_draft,number=d==null?"":Address.Display(d.Number),
-            address=d?.Number??"",name=d?.Name??"",photo=_book.PhotoSource(d),
+            name=d?.Name??"",photo=_book.PhotoSource(d),
             canSend=d!=null&&Address.Phone(d.Number)!=null,
             page=rows==null?null:new{rows,total,query="",focus=0,newer}});
         if(rows==null)PublishMessages();
@@ -71,8 +74,17 @@ internal sealed partial class DeskWindow
     }
     private void OpenThread(int id,long message=0,long anchor=0)
     {
-        if(_handlingSend||_connection.Sending||!_book.Select(id))return;
+        if(_handlingSend||_connection.Sending||!_book.Select(id,deferSelection:true))return;
+        // 连续切换只保存最后一次选择。草稿、已读状态和消息仍立即写入。
+        _selectionTimer.Stop();
+        _selectionTimer.Start();
         ShowThread(message,anchor);
+    }
+    private async Task SaveSelection()
+    {
+        try{await Task.Run(_book.PersistSelection);}
+        catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or CryptographicException)
+        {Tell("notice","未能保存上次打开的会话。");}
     }
     private void CreateThread(string number)
     {

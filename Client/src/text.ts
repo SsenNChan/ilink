@@ -88,6 +88,7 @@ export function messageText(parent:HTMLElement,text:string,term:string){
   for(let i=0;i<lines.length;i++){
     if(i)parent.append('\n')
     const line=lines[i]
+    if(!line.includes('.')&&!line.includes('://')){paint(parent,line,pattern,true);continue}
     let pos=0
     for(const m of line.matchAll(addresses)){
       const part=address(m[0],m[1])

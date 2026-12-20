@@ -181,6 +181,9 @@ internal static partial class Program
             await drawn;
             if(INTERACT){
               await until(()=>document.querySelector('#stateText[data-ready=true]'));
+              await until(()=>document.querySelectorAll('.msg').length===Math.min(120,EXPECTED_ID));
+              data.navigationToFullPage=now();
+              if($('mEXPECTED_ID').getBoundingClientRect().top>=innerHeight)throw Error('首页补齐后未停留在最新消息');
               await frame();await frame();
               let cost=[];
               for(let i=0;i<32;i++){

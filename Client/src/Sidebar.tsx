@@ -43,7 +43,7 @@ export function Lamps(){
   </DragZone>
 }
 const filters:{key:Filter;label:string;icon:string}[]=[{key:'all',label:'所有信息',icon:'chat'},{key:'unread',label:'未读信息',icon:'mail'}]
-function FilterMenu(){
+const FilterMenu=memo(function FilterMenu(){
   const {filter,threads}=useDesk('filter','threads')
   const unread=threads.filter(t=>t.unread&&!t.muted).length
   return <div className="filterWrap">
@@ -65,7 +65,7 @@ function FilterMenu(){
     </GlassMenu>
     {unread>0&&<span className="filterBadge">{unread>99?'99+':unread}</span>}
   </div>
-}
+})
 const ThreadButton=memo(function ThreadButton({t,selected,grid,dragStart,drop}:{t:Thread;selected:boolean;grid:boolean;day:number;dragStart:(id:number)=>void;drop:(id:number)=>void}){
   const title=label(t)
   return <button data-thread={t.id} aria-pressed={selected} aria-label={title+(t.unread?'，'+t.unread+' 条未读':'')}
@@ -110,8 +110,8 @@ export function Sidebar(){
   const rail=!hidden&&!expanded&&(size<220||width<745&&!split)
   const actual=rail?prefs.railWidth:size
   const rows=useMemo(()=>threads.filter(t=>(filter!=='unread'||t.unread>0)&&(!term||(label(t)+' '+t.number+' '+t.preview+' '+t.draftLine).toLocaleLowerCase().includes(term))),[threads,filter,term])
-  const pinned=rows.filter(t=>t.pinned&&!searching)
-  const regular=rows.filter(t=>!t.pinned||searching)
+  const pinned=useMemo(()=>searching?[]:rows.filter(t=>t.pinned),[rows,searching])
+  const regular=useMemo(()=>searching?rows:rows.filter(t=>!t.pinned),[rows,searching])
   const byId=useMemo(()=>new Map(threads.map(t=>[t.id,t])),[threads])
   const target=byId.get(menu)
   const composing=useRef(false)
@@ -127,7 +127,7 @@ export function Sidebar(){
     root.dataset.side=hidden?'none':cover?'cover':rail?'rail':'full'
     root.classList.toggle('noThread',thread<0)
     root.classList.toggle('emptyStart',thread<0&&!cover)
-  },[actual,cover,hidden,rail,thread])
+  },[actual,cover,hidden,rail,thread<0])
   useLayoutEffect(()=>{
     // 从托盘跳转时，等目标页面挂载后再报告，避免清除上一个会话的未读。
     const open=thread>=0&&!dialog&&!section&&!confirm&&!search&&!cover

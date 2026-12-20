@@ -19,7 +19,10 @@ internal sealed partial class History : IDisposable
     }
     private readonly List<Stored> _items = [];
     private readonly Dictionary<long,Stored> _byId = [];
-    private readonly Dictionary<string,long> _seen = [];
+    // 连接期间按手机给出的稳定标识复用映射。数据库仍只存原有的带密钥摘要。
+    private readonly Dictionary<(string Source,string Identity),long> _seen = [];
+    private SqliteCommand? _observation;
+    private HashSet<long>? _previousBluetooth;
     private readonly HashSet<(long,string)> _sources = [];
     private long _lastRestored;
     // 已载入的时间线始终是完整记录的一段后缀。前面的记录留在 SQLite 中，按需向前取。
@@ -98,6 +101,25 @@ internal sealed partial class History : IDisposable
     }
     public static string LiveFile => Path.Combine(Home,"conversation.db");
     public int Count { get { lock(_guard) return _earlier+_items.Count-_hidden.Count; } }
+
+    // 搜索和翻页可能解密了整个会话。退回托盘后只保留最近一页，旧页仍可按时间和主键重新读取。
+    internal int ReleaseIdlePages()
+    {
+        lock(_guard)
+        {
+            int released=0;
+            foreach(var child in _children.Values)released+=child.ReleaseIdlePages();
+            if(_items.Count<=PageSize*2||_backfill!=null||_items.Exists(x=>x.State=="sending"))return released;
+            int count=_items.Count-PageSize;
+            _items.RemoveRange(0,count);
+            _items.TrimExcess();
+            _earlier+=count;
+            _byId.Clear();
+            _byId.TrimExcess(PageSize);
+            foreach(var row in _items)_byId.Add(row.Id,row);
+            return released+count;
+        }
+    }
 
     private static class Provider
     {
@@ -520,6 +542,7 @@ internal sealed partial class History : IDisposable
         }
         if(!search)
         {
+            if(snapshot.Length>=64&&!snapshot[0].Value.IsValueCreated)Warm(snapshot,ct);
             var result=new Entry[snapshot.Length];
             for(int i=0;i<result.Length;++i)
             {
@@ -679,8 +702,9 @@ internal sealed partial class History : IDisposable
     {
         lock(_guard)
         {
-            string token=Token(row);
-            if(!Known(token,row.Source,null,out long id))return 0;
+            if(!_seen.TryGetValue((row.Source,row.Identity),out long id))
+                id=Lookup(row,Token(row),null);
+            if(id==0)return 0;
             id=_folded.GetValueOrDefault(id,id);
             if(_hidden.Contains(id))return _tapEvents.FirstOrDefault(x=>x.Id==id)?.Target??0;
             return id;
@@ -690,18 +714,23 @@ internal sealed partial class History : IDisposable
     public List<Entry> Import(IEnumerable<Observed> rows) => Import(rows,out _);
     // iPhone 每次只返回近期的一小批。通过主键查询本轮出现的标识，后续轮询直接命中内存。
     // 不在启动时为每一条历史观测分配十六进制字符串与哈希表项。
-    private bool Known(string token,string source,SqliteTransaction? tx,out long id)
+    private long Lookup(Observed row,string token,SqliteTransaction? tx)
     {
-        if(_seen.TryGetValue(token,out id))return true;
-        if(_lastRestored==0)return false;
-        using var q=_db.CreateCommand();
+        if(_lastRestored==0)return 0;
+        // 所有会话共用同一个连接和锁，批量比对时只编译一次查询。
+        if(_root._observation==null)
+        {
+            var command=_root._observation=_db.CreateCommand();
+            command.CommandText="SELECT id FROM observed WHERE k=$k";
+            command.Parameters.Add("$k",SqliteType.Text);
+        }
+        var q=_root._observation;
         q.Transaction=tx;
-        q.CommandText="SELECT id FROM observed WHERE k=$k";
-        q.Parameters.AddWithValue("$k",token);
-        if(q.ExecuteScalar() is not long found)return false;
-        _seen[token]=id=found;
-        _sources.Add((id,source));
-        return true;
+        q.Parameters[0].Value=token;
+        if(q.ExecuteScalar() is not long found)return 0;
+        _seen[(row.Source,row.Identity)]=found;
+        _sources.Add((found,row.Source));
+        return found;
     }
     private bool HasSource(long id,string source,SqliteTransaction tx)
     {
@@ -720,7 +749,7 @@ internal sealed partial class History : IDisposable
         lock(_guard)
         {
             var adds=new List<Entry>();
-            var associations=new List<(string Token,long Id,string Source)>();
+            var associations=new List<(Observed Row,long Id)>();
             var tokens=new HashSet<string>();
             var bluetooth=new HashSet<long>();
             var reservations=new HashSet<(long,string)>();
@@ -730,9 +759,14 @@ internal sealed partial class History : IDisposable
                 foreach (var row in rows)
                 {
                     if (row.Source is not ("bt" or "link" or "demo") || string.IsNullOrWhiteSpace(row.Body) || row.Body.Length>300000) continue;
-                    string token=Token(row);
-                    if (!tokens.Add(token)) continue;
-                    if (Known(token,row.Source,tx,out long existing))
+                    string? token=null;
+                    if(!_seen.TryGetValue((row.Source,row.Identity),out long existing))
+                    {
+                        token=Token(row);
+                        if(!tokens.Add(token))continue;
+                        existing=Lookup(row,token,tx);
+                    }
+                    if (existing!=0)
                     {
                         if(row.Source=="bt" && !row.Mine)
                         {
@@ -770,15 +804,15 @@ internal sealed partial class History : IDisposable
                     q.Parameters.AddWithValue("$i",match.Id);
                     q.Parameters.AddWithValue("$s",row.Source);
                     q.ExecuteNonQuery();
-                    associations.Add((token,match.Id,row.Source));
+                    associations.Add((row,match.Id));
                 }
                 tx?.Commit();
             }
             finally { tx?.Dispose(); }
             foreach (var item in associations)
             {
-                _seen[item.Token]=item.Id;
-                _sources.Add((item.Id,item.Source));
+                _seen[(item.Row.Source,item.Row.Identity)]=item.Id;
+                _sources.Add((item.Id,item.Row.Source));
             }
             bool ordered=true;
             foreach(var added in adds)
@@ -789,7 +823,10 @@ internal sealed partial class History : IDisposable
                 _byId.Add(row.Id,row);
             }
             if(!ordered)_items.Sort((x,y)=>x.At==y.At?x.Id.CompareTo(y.Id):x.At.CompareTo(y.At));
-            viewChanged=ReconcileBluetooth(bluetooth);
+            // 同一份手机清单重放时仍处理已读与句柄，但不重复排序和校时。
+            bool same=adds.Count==0&&_previousBluetooth!=null&&_previousBluetooth.SetEquals(bluetooth);
+            viewChanged=!same&&ReconcileBluetooth(bluetooth);
+            if(!same)_previousBluetooth=bluetooth.Count==0?null:bluetooth;
             if(adds.Count>0||viewChanged)viewChanged|=UpdateTapbacks(adds,viewChanged);
             if(_hidden.Count>0)adds.RemoveAll(x=>_hidden.Contains(x.Id));
             return adds;
@@ -808,7 +845,7 @@ internal sealed partial class History : IDisposable
             catch(SqliteException) { }
             catch(CryptographicException) { }
             CryptographicOperations.ZeroMemory(_key);
-            if(_thread==0)_db.Dispose();
+            if(_thread==0){_observation?.Dispose();_db.Dispose();}
         }
     }
 }

@@ -107,9 +107,11 @@ internal static partial class Program
       const frame=()=>new Promise(r=>requestAnimationFrame(r)),now=()=>performance.now(),one=s=>document.querySelector(s);
       const send=(type,value)=>chrome.webview.postMessage({type,value});
       const stats={inboxEvents:0,summaryRows:0,inlinePhotoChars:0};
+      let delivered=0;
       const until=async f=>{const t=now();while(!f()&&now()-t<7000)await frame();if(!f())throw Error('等待超时 '+f)};
       chrome.webview.addEventListener('message',e=>{
         const {type,value}=e.data;
+        if(type==='thread')delivered=now();
         if(type==='inbox'||type==='inboxPatch'){
           stats.inboxEvents++;stats.summaryRows+=value.rows.length;
           for(const row of value.rows)if(row.photo?.startsWith('data:'))stats.inlinePhotoChars+=row.photo.length;
@@ -123,13 +125,19 @@ internal static partial class Program
         await frame();send('workspacePaint');
         await until(()=>one('.face img')?.naturalWidth===88);
         await frame();await frame();
-        let clicks=[];
+        const clicks=[],delivery=[],render=[];
         for(const i of [2,3,4,5,6,7,8,9,10,11,12,1,2,3,4,5,2,1]){
           let t=now();row(i).click();await until(()=>ready(i));
           const r=last().getBoundingClientRect();if(r.bottom>innerHeight||r.top<0)throw Error('底部未在视口内');
-          clicks.push(now()-t);await frame();
+          const done=now();
+          clicks.push(done-t);delivery.push(delivered-t);render.push(done-delivered);await frame();
         }
         clicks.sort((a,b)=>a-b);stats.switchMedian=(clicks[8]+clicks[9])/2;stats.switchP95=clicks[17];stats.switchMax=clicks.at(-1);
+        for(const [stage,cost] of [['delivery',delivery],['render',render]]){
+          cost.sort((a,b)=>a-b);stats[stage+'Median']=(cost[8]+cost[9])/2;stats[stage+'Max']=cost.at(-1);
+        }
+        await until(()=>document.querySelectorAll('.msg').length===120);
+        if(!ready(1)||last().getBoundingClientRect().bottom>innerHeight)throw Error('分批加载后丢失会话或阅读位置');
         const steps=[],list=one('.threadScroll');
         stats.listExtentBefore=list.scrollHeight;
         stats.listRowStep=(row(200).offsetTop-row(4).offsetTop)/196;

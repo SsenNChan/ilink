@@ -8,7 +8,7 @@ import {Header,Composer,ResizeEdges} from './Controls'
 import {Messages} from './Messages'
 import {Panels} from './Panels'
 import {Sidebar,Lamps,ExtraPanels} from './Sidebar'
-import {focus,opaque,post,read,start,useDesk} from './session'
+import {focus,input,opaque,post,read,start,useDesk} from './session'
 import {chatSize,loadType} from './typography'
 
 // 用原库示例的全局开关，菜单、下拉选择、按钮与标签统一继承 Quick。
@@ -28,13 +28,16 @@ function ChatSurface({children}:{children:ReactNode}){
     {children}
   </div>
 }
-function Desk(){
+function Timeline(){
   const {rev}=useDesk('rev')
+  return <Messages key={rev}/>
+}
+function Desk(){
   return <>
     <Sidebar/>
     <Lamps/>
     <ChatSurface>
-      <Messages key={rev}/>
+      <Timeline/>
       <Header/>
       <Composer/>
     </ChatSurface>
@@ -46,10 +49,17 @@ function Desk(){
   </>
 }
 // 本地首屏和字面并行获取，带着正确主题、草稿和气泡一次挂载。
-void Promise.all([start(),loadType()]).then(()=>{
+void Promise.all([start(),loadType()]).then(([position])=>{
   chatSize(read().prefs.font)
   const root=createRoot(document.getElementById('app')!)
   flushSync(()=>root.render(<Desk/>))
+  if(position&&position.thread===read().thread){
+    const editor=input()
+    if(editor){
+      editor.setSelectionRange(position.cursor,position.cursor)
+      editor.scrollTop=position.scroll
+    }
+  }
   focus('draft')
   post('ready')
 })

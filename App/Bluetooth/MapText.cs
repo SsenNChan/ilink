@@ -11,6 +11,7 @@ internal record MapItem(string Handle, long At, string Preview, int Size, string
 internal static class MapText
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    private static readonly string[] TimeFormats=["yyyyMMdd'T'HHmmsszzz","yyyyMMdd'T'HHmmss"];
     private static readonly Regex Escaping = new(@"^/*END:MSG", RegexOptions.Multiline | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     private static readonly Regex Unescaping = new(@"^/(?=/*END:MSG)", RegexOptions.Multiline | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
@@ -57,7 +58,7 @@ internal static class MapText
         var s = raw.Trim();
         if (s.EndsWith('Z')) s = s[..^1] + "+00:00";
         if (s.Length == 20 && s[15] is '+' or '-') s = s.Insert(18, ":");
-        if (DateTimeOffset.TryParseExact(s, new[]{"yyyyMMdd'T'HHmmsszzz","yyyyMMdd'T'HHmmss"},
+        if (DateTimeOffset.TryParseExact(s,TimeFormats,
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var at))
             return at.ToUnixTimeMilliseconds();
         return null;
@@ -73,12 +74,13 @@ internal static class MapText
             DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, MaxCharactersInDocument = 4194304,
             MaxCharactersFromEntities = 256, IgnoreComments = true, CheckCharacters = false
         });
+        string address=sent?"recipient_addressing":"sender_addressing";
+        string name=sent?"recipient_name":"sender_name";
         while (reader.Read())
         {
             if (reader.NodeType != XmlNodeType.Element || !reader.LocalName.Equals("msg", StringComparison.OrdinalIgnoreCase))
                 continue;
-            var prefix=sent?"recipient":"sender";
-            if(Address.Incoming(reader.GetAttribute(prefix+"_addressing")) is not { } peer)continue;
+            if(Address.Incoming(reader.GetAttribute(address)) is not { } peer)continue;
             string? handle = reader.GetAttribute("handle");
             if (handle is null || !Regex.IsMatch(handle, "^[a-fA-F0-9]{1,32}$")) continue;
             if (Time(reader.GetAttribute("datetime")) is not long at) continue;
@@ -86,7 +88,7 @@ internal static class MapText
             if (type is not null && type.Equals("EMAIL",StringComparison.OrdinalIgnoreCase)) continue;
             _ = int.TryParse(reader.GetAttribute("size"), out int size);
             items.Add(new MapItem(handle, at, reader.GetAttribute("subject") ?? "", size,
-                ContactCard.CleanName(reader.GetAttribute(prefix+"_name")),peer,sent,
+                ContactCard.CleanName(reader.GetAttribute(name)),peer,sent,
                 reader.GetAttribute("read")?.ToLowerInvariant() switch {"yes"=>true,"no"=>false,_=>null}));
         }
         return items.OrderBy(m => m.At).ToList();

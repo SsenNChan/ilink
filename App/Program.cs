@@ -35,8 +35,8 @@ internal static class Program
             // 独立的任务栏分组，即使从其他桌面应用启动也使用本程序的身份。
             _=SetCurrentProcessExplicitAppUserModelID("iLink.Desktop");
             Storage.Current.Prepare();
-            using var launch=new Launch();
-            var window=new DeskWindow(launch,background);
+            using var launch=new Launch(startInTray:background);
+            var window=new DeskWindow(launch);
             var registration=ThreadPool.RegisterWaitForSingleObject(signal,(_,__)=>window.RequestRoute(port.ReadInt32(0)),null,Timeout.Infinite,false);
             try { window.Run();return window.StartFailed?1:0; }
             finally { registration.Unregister(null); }

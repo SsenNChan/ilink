@@ -222,9 +222,11 @@ internal sealed class StartPanel(string path,string backup,Func<bool> busy,Func<
             if(!File.Exists(path)||new FileInfo(path).Length is <=0 or >4194304)return "unavailable";
             if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return "unavailable";
             var current=File.ReadAllBytes(path);
-            if(Parse(current) is not JsonObject card)return "unavailable";
-            bool ours=Ours(card);
-            if(_owned&&_lastCard!=null&&!current.AsSpan().SequenceEqual(_lastCard))_yielded=true;
+            bool unchanged=_owned&&_lastCard!=null&&current.AsSpan().SequenceEqual(_lastCard);
+            var card=unchanged?null:Parse(current);
+            if(!unchanged&&card==null)return "unavailable";
+            bool ours=unchanged||Ours(card!);
+            if(_owned&&!unchanged)_yielded=true;
             if(model==null)
             {
                 if(ours&&!_yielded&&File.Exists(backup))
@@ -244,7 +246,7 @@ internal sealed class StartPanel(string path,string backup,Func<bool> busy,Func<
             if(ours&&_owned&&hash==_written)return "ready";
             if(!ours)
             {
-                if(!IsOriginal(card))return "unavailable";
+                if(!IsOriginal(card!))return "unavailable";
                 _template=card;
                 Atomic(backup,ProtectedData.Protect(current,Entropy,DataProtectionScope.CurrentUser));
             }

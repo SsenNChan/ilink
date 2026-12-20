@@ -90,7 +90,9 @@ internal sealed partial class History
         }
         // 首屏只读原本就要显示的最近一页。大库首次升级的旧页等窗口可用再扫描。
         if(_earlier>0)_backfill=(_indexedThrough,_items[0].At,_items[0].Id);
-        var recent=_items.Where(r=>r.Id>_indexedThrough && (!r.Mine||r.At<=_lastTapAt)).Select(r=>r.Read()).ToArray();
+        var pending=_items.Where(r=>r.Id>_indexedThrough && (!r.Mine||r.At<=_lastTapAt)).ToArray();
+        if(pending.Length>=64)Warm(pending,default);
+        var recent=Array.ConvertAll(pending,r=>r.Read());
         UpdateTapbacks(recent,true,recentOnly:_backfill!=null);
         _indexedThrough=_lastRestored;
         _indexDirty=true;

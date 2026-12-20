@@ -17,6 +17,7 @@ internal sealed partial class DeskWindow
     private readonly Dictionary<uint,NoticeToken> _noticeGroups=[];
     private int _trayThread=-1;
     private int _queuedRoute=-1;
+    private string? _pendingFailure;
     private AppRule[]? _sentRules;
     private PhoneStatus? _sentPhone;
     private void PrepareNotifications()
@@ -135,7 +136,7 @@ internal sealed partial class DeskWindow
     private void PublishFeed()
     {
         if(_feed==null||_exiting)return;
-        if(_ready)
+        if(_ready&&!_parked)
         {
             var rules=_feed.Rules();
             if(_sentPhone!=_phone||!ReferenceEquals(_sentRules,rules))
@@ -184,7 +185,9 @@ internal sealed partial class DeskWindow
         else
         {
             Route(action.Thread);
-            Tell("notice",result.State=="unknown"?"无法确认这条回复是否已发出，请在 iPhone 上检查。":result.Detail);
+            var detail=result.State=="unknown"?"无法确认这条回复是否已发出，请在 iPhone 上检查。":result.Detail;
+            if(PageReady.Task.IsCompletedSuccessfully)Tell("notice",detail);
+            else _pendingFailure=detail;
         }
     }
     internal void Route(int destination)
@@ -194,7 +197,8 @@ internal sealed partial class DeskWindow
         {
             // 右侧手机卡片或通知可能在首屏加载期间再次被点开。保留最后一次明确的目的地。
             if(destination!=-1)_queuedRoute=destination;
-            else if(_startInTray&&_queuedRoute==-1)_queuedRoute=-6;
+            else if(_queuedRoute==-1)_queuedRoute=-6;
+            EnsureView();
             return;
         }
         Reveal();

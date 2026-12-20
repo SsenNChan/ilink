@@ -37,6 +37,7 @@ internal sealed partial class History
                 var h=this;
                 if(id!=0&&!_children.TryGetValue(id,out h))continue;
                 h._items.Clear();h._byId.Clear();h._sources.Clear();h._seen.Clear();h._folded.Clear();
+                h._previousBluetooth=null;
                 h._marks=[];h._hidden=[];h._tapEvents=[];h._lastTapAt=h._indexedThrough=0;
                 h._indexDirty=false;h._backfill=null;
                 h.Load(false);

@@ -30,6 +30,7 @@ internal static partial class Program
         if (args.FirstOrDefault()=="le") return await DeviceCheck();
         if (args.FirstOrDefault()=="clipboard") return await ClipboardCheck.Run();
         if (args.FirstOrDefault()=="workspace")return WorkspaceTiming(args);
+        if (args.FirstOrDefault()=="background")return BackgroundTiming(args.Contains("timed"));
         if (args.FirstOrDefault()=="startup") return Benchmark(args);
         if (args.FirstOrDefault()=="sync-timing") return SyncTiming();
         if (args.FirstOrDefault()=="render") return Render();

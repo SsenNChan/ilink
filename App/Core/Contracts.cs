@@ -30,7 +30,12 @@ internal static class Address
     // 不用末尾几位猜收件人。号码在保存和生成信封时各校验一次，拒绝多号码与 vCard 控制字符。
     internal static string? Phone(string? input)
     {
-        if(string.IsNullOrWhiteSpace(input)||input.Length>80||input.Any(char.IsControl))return null;
+        if(string.IsNullOrEmpty(input)||input.Length>80)return null;
+        // 手机清单中的号码通常已经规范化，纯 ASCII 数字无需正则替换和二次分配。
+        if(input.Length is >=3 and <=24&&!input.AsSpan().ContainsAnyExceptInRange('0','9'))return input;
+        if(input.Length is >=4 and <=16&&input[0]=='+'&&input[1] is >= '1' and <= '9'
+            &&!input.AsSpan(2).ContainsAnyExceptInRange('0','9'))return input;
+        if(input.Any(char.IsControl))return null;
         var s=input.Trim();
         if(s.StartsWith("tel:",StringComparison.OrdinalIgnoreCase))s=s[4..];
         s=Regex.Replace(s,@"[ ()\.\-\u00a0\u200e\u200f\u202a-\u202e\u2066-\u2069\u2010\u2011]","");

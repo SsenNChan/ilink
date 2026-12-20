@@ -5,7 +5,10 @@ internal sealed class Launch : IDisposable
 {
     internal sealed record Session(History Store,Settings Settings,string Draft,Conversation Connection);
     internal readonly Task<Session> Ready;
-    internal readonly Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> Browser;
+    private Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment>? _browser;
+    internal Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> TakeBrowser()
+        =>Interlocked.Exchange(ref _browser,null)??StartBrowser();
+    internal readonly bool StartInTray;
     private Task<Stream?>? _font;
     internal readonly string Profile;
     internal Task<Stream?> Font(string name)
@@ -13,8 +16,9 @@ internal sealed class Launch : IDisposable
     internal readonly bool Isolated;
     private readonly bool _ownsStore;
 
-    internal Launch(string? file=null,string? profile=null,Func<ITransport>? transport=null,History? existing=null)
+    internal Launch(string? file=null,string? profile=null,Func<ITransport>? transport=null,History? existing=null,bool startInTray=false)
     {
+        StartInTray=startInTray;
         Isolated=transport!=null;
         if(Isolated && (profile==null || file==null&&existing==null))throw new ArgumentException("隔离运行需要独立目录和数据库。");
         Profile=profile??Storage.Current.Profile;
@@ -30,15 +34,19 @@ internal sealed class Launch : IDisposable
                     settings.Update(p=>p with{Width=988,Height=Math.Max(720,p.Height),Left=null,Top=null});
                 var draft=inbox.Active==null?"":inbox.Current.Draft;
                 // 首屏解密错误在显示前报告。同步后重新取列表，避免使用旧快照。
-                if(inbox.Active!=null)inbox.Current.Get("",History.PageSize,out _);
+                if(!startInTray&&inbox.Active!=null)inbox.Current.Get("",History.PageSize,out _);
                 return new Session(store,settings,draft,new Conversation(store,settings,transport,inbox));
             }
             catch { if(_ownsStore)store.Dispose();throw; }
         });
-        // WebView2 的环境不依赖 HWND，先发起异步创建，再准备窗口与托盘。
+        // 前台仍与数据库并行加载。登录时仅运行同步服务，首次打开窗口才创建浏览器和校验字体。
         DeskWindow.PrepareThread();
-        Browser=Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(null,Profile);
+        if(!startInTray)_browser=StartBrowser();
+    }
+    private Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> StartBrowser()
+    {
         _font=Task.Run(()=>DesktopFonts.Open(DesktopFonts.Core,Isolated));
+        return Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(null,Profile);
     }
 
     public void Dispose()
