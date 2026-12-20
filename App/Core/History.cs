@@ -29,6 +29,13 @@ internal sealed partial class History : IDisposable
     private readonly object _guard = new();
     private readonly byte[] _key;
     private readonly int _thread;
+    private readonly History _root;
+    internal InboxIndex? Dialogs { get; private set; }
+    internal void SaveDialogs(InboxIndex index)
+    {
+        SaveConfig("dialogs-v1",index);
+        Dialogs=index;
+    }
     private readonly Dictionary<int,History> _children=[];
     internal object Sync=>_guard;
     private string Scoped(string key)=>_thread==0 ? key : $"t{_thread}:{key}";
@@ -53,7 +60,7 @@ internal sealed partial class History : IDisposable
     }
     private History(History parent,int thread)
     {
-        _db=parent._db;_guard=parent._guard;_thread=thread;
+        _root=parent;_db=parent._db;_guard=parent._guard;_thread=thread;
         _key=HMACSHA256.HashData(parent._key,Encoding.ASCII.GetBytes(Scoped("identity")));
         Load(false);
     }
@@ -106,6 +113,7 @@ internal sealed partial class History : IDisposable
 
     public History(string path,bool deferOldTapbacks=false)
     {
+        _root=this;
         Provider.EnsureLoaded();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling=false, Mode=SqliteOpenMode.ReadWriteCreate }.ToString());
@@ -141,6 +149,7 @@ internal sealed partial class History : IDisposable
             var identity=GetBytes("identity");
             _key=identity??RandomNumberGenerator.GetBytes(32);
             if (identity is null) PutBytes("identity",_key);
+            Dialogs=ReadConfig<InboxIndex>("dialogs-v1");
             Load(deferOldTapbacks);
         }
         catch
@@ -257,6 +266,27 @@ internal sealed partial class History : IDisposable
                 if(_earlier==0)return;
                 LoadEarlier(1024);
             }
+        }
+    }
+
+    internal bool HasWallpaper()
+    {
+        lock(_guard)
+        {
+            using var q=_db.CreateCommand();
+            q.CommandText="SELECT 1 FROM config WHERE k='wallpaper'";
+            return q.ExecuteScalar()!=null;
+        }
+    }
+    internal byte[]? ReadWallpaper(){lock(_guard)return GetBytes("wallpaper");}
+    internal void SetWallpaper(byte[]? image)
+    {
+        lock(_guard)
+        {
+            if(image!=null){PutBytes("wallpaper",image);return;}
+            using var q=_db.CreateCommand();
+            q.CommandText="DELETE FROM config WHERE k='wallpaper'";
+            q.ExecuteNonQuery();
         }
     }
 

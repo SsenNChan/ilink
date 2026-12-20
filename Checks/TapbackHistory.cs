@@ -35,12 +35,60 @@ internal static partial class Program
         {
             check(TapbackNotice.Parse(Add(i,quote))==new TapbackNotice(kinds[i],false,quote),"添加标记模板");
             check(TapbackNotice.Parse(Remove(i,quote))==new TapbackNotice(kinds[i],true,quote),"撤回标记模板");
+            check(TapbackNotice.Parse("Alex Chen "+char.ToLowerInvariant(actions[i][0])+Add(i,quote)[1..],"Alex Chen")
+                ==new TapbackNotice(kinds[i],false,quote,true),"带完整姓名的标记");
+            check(TapbackNotice.Parse("小岛 removed "+undo[i]+" from “1”","小岛")
+                ==new TapbackNotice(kinds[i],true,"1",true),"带姓名的撤回");
         }
         check(TapbackNotice.Parse("Liked \"1\"") is {Kind:"like",Removed:false,Quote:"1"},"直引号");
         check(TapbackNotice.Parse("Loved\u00a0“a\r\nb”")?.Quote=="a\nb","换行和不换行空格");
         foreach(string body in new[]{"Liked “1” 和别的文字","我说 Loved “1”","Disliked “1\"","Liked ”1“","Loved “”",
             "Liked “ ”","Questioned your plan","Removed something from “1”","Liked “1","Liked“1”"})
             check(TapbackNotice.Parse(body)==null,"误判普通句子");
+        check(TapbackNotice.Parse("小岛 liked “是”","小林")==null&&TapbackNotice.Parse("小岛说 liked “是”","小岛")==null,
+            "普通消息里的姓名与会话不符");
+        // 先收到原始点回，蓝牙重连后以带姓名的另一种写法补回，时间提前一秒。
+        var bare=Row(7,"Liked “是”");
+        var named=Row(6,"小岛 liked “是”");
+        int dialog;
+        using(var db=new History(file))
+        {
+            var book=new Inbox(db,"phone");
+            dialog=book.Ensure(Target.Number,"小岛").Id;
+            book.Select(dialog);
+            book.Import([Row(3,"是",true),bare]);
+            var replay=book.Import([named]).Single();
+            check(replay.Added.Count==0&&book.Active is {Unread:0,Preview:"是"}&&book.Current.LocalId(named)==book.Current.LocalId(bare),
+                "重连副本产生独立气泡、未读或预览");
+        }
+        // 模拟旧版已覆盖全部行、只识别第一种写法的索引。
+        using(var db=new History(file))
+        {
+            db.For(dialog).SaveConfig("tapbacks-v1",new {through=3,events=new[]{new {id=2,at=bare.At,target=1,kind="like",removed=false}}});
+            var stale=db.Dialogs!.Rows.Single() with {LastId=3,At=named.At,Preview=named.Body,Mine=false,Unseen=[3]};
+            db.SaveDialogs(new InboxIndex(dialog,[stale]));
+        }
+        using(var db=new History(file))
+        {
+            var book=new Inbox(db,"phone");
+            var store=book.Store(dialog);
+            check(book.Active is {Unread:0,Preview:"是",Mine:true,LastId:1},"旧版点回预览和未读没有修复");
+            check(store.Get("",8,out _).Single() is {Body:"是",Tapback.Kind:"like"} marked&&marked.Tapback.At==bare.At&&
+                book.Search("liked",default).Length==0,"旧缓存升级后仍能看见标记副本");
+            check(book.Import([named,bare]).Single().Added.Count==0&&store.Count==1,"重启重新同步时产生重复标记");
+            book.Import([Row(8,"小岛 removed a like from “是”")]);
+            check(store.Get("",8,out _).Single().Tapback==null,"带姓名的撤回没有生效");
+            book.Import([Row(12,"小岛 loved “是”")]);
+            check(store.Get("",8,out _).Single().Tapback?.Kind=="heart","只有带姓名的点回时未附着");
+            check(book.Import([Row(14,"其他人 liked “是”"),Row(15,"小岛 liked “是”",true)]).Single().Added.Count==2,
+                "普通来信或自己发送的同文被折叠");
+        }
+        using(var db=new History(file))
+        {
+            var book=new Inbox(db,"phone");
+            check(book.Current.Count==3&&book.Current.Get("",8,out _).First().Tapback?.Kind=="heart","再次重启后点回丢失");
+        }
+        Clean();
         using(var db=new History(file))
         {
             var target=db.Import([Row(0,"1",true)]).Single();
@@ -112,7 +160,9 @@ internal static partial class Program
         }
         using(var db=new History(file))
         {
-            db.Import([Row(1,"老消息",true),Row(2,Add(0,"老消息"))]);
+            db.SaveContact("legacy",new("小岛"));
+            _=new Inbox(db,"legacy");
+            db.Import([Row(1,"老消息",true),Row(2,"小岛 loved “老消息”")]);
             db.Import(Enumerable.Range(3,400).Select(i=>Row(i,"记录 "+i)));
             db.Import([Row(450,Add(5,"老消息")),Row(451,Remove(0,"老消息"))]);
             db.Import([Row(452,"同秒",true) with {At=start+452750},Row(452,Add(4,"同秒"))]);

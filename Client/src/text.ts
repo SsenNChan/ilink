@@ -1,6 +1,7 @@
 import {useSyncExternalStore} from 'react'
 import {post} from './session'
 import {readable} from './reading'
+import tlds from 'tlds'
 
 // 同一条消息的分组、悬停时间和时间戳共用一次日期换算。睡眠跨日后也刷新标签。
 type Stamp={date:string;time:string}
@@ -28,6 +29,7 @@ function stamp(t:number){
   if(cached)return cached
   const d=new Date(t),days=Math.round((today-dayOf(d))/86400000)
   const date=days===0?'今天':days===1?'昨天':
+    days>1&&days<7?'星期'+'日一二三四五六'[d.getDay()]:
     (new Date(today).getFullYear()===d.getFullYear()?'':d.getFullYear()+'年')+(d.getMonth()+1)+'月'+d.getDate()+'日'
   const time=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
   const value={date,time}
@@ -55,9 +57,15 @@ function paint(parent:HTMLElement,text:string,pattern:RegExp|null,end=false){
   if(start<text.length)put(parent,text.slice(start),end)
 }
 
+// 省略协议时只识别已登记的域名后缀。名单随程序打包，显示消息不发起网络请求。
+const suffixes=new Set(tlds)
+const urlChar=/[^\s<>"\x60，。！？、；：“”‘’「」『』【】（）《》…]/.source
+const domain=/(?<![\w.@/\\-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63})(?![\w@-]|\.[\w-])(?::\d{1,5})?(?!:\d)/
+const addresses=new RegExp(`https?://${urlChar}+|${domain.source}(?:[/?#]${urlChar}*)?`,'gi')
+
 // 留下网址内部成对的括号，将句末标点、引号和外侧括号留在链接外面。
-const addresses=/https?:\/\/[^\s<>"\x60，。！？、；：“”‘’「」『』【】（）]{1,2500}/gi
-function address(raw:string){
+function address(raw:string,suffix?:string){
+  if(suffix&&!suffixes.has(suffix.toLowerCase()))return null
   let open=0,bracket=0
   for(let i=0;i<raw.length;i++){
     if(raw[i]==='(')open++
@@ -66,8 +74,8 @@ function address(raw:string){
   }
   const label=raw.replace(/[.,;:!?'*}]+$/,'')
   try{
-    const url=new URL(label)
-    if((url.protocol==='http:'||url.protocol==='https:')&&!url.username&&!url.password)
+    const url=new URL(suffix?'https://'+label:label)
+    if((url.protocol==='http:'||url.protocol==='https:')&&!url.username&&!url.password&&url.href.length<=4096)
       return {label,href:url.href}
   }catch{}
   return null
@@ -82,13 +90,20 @@ export function messageText(parent:HTMLElement,text:string,term:string){
     const line=lines[i]
     let pos=0
     for(const m of line.matchAll(addresses)){
-      const part=address(m[0])
+      const part=address(m[0],m[1])
       if(!part)continue
       paint(parent,line.slice(pos,m.index),pattern)
       const a=document.createElement('a')
       a.className='rawUrl';a.href=part.href;a.rel='noreferrer'
       paint(a,part.label,pattern)
-      a.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();post('link',part.href)})
+      a.draggable=false
+      a.addEventListener('click',e=>{
+        e.preventDefault()
+        e.stopPropagation()
+        const selection=window.getSelection()
+        if(e.detail&&selection&&!selection.isCollapsed&&selection.containsNode(a,true))return
+        post('link',part.href)
+      })
       parent.append(a)
       pos=m.index+part.label.length
     }

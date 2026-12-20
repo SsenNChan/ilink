@@ -30,14 +30,14 @@ internal static class AlertImages
         catch(IOException){return null;}
         catch(UnauthorizedAccessException){return null;}
     }
-    private static byte[] Render(byte[]? photo,string? label,int size)
+    private static byte[] Render(byte[]? photo,string? label,int size,bool app=false)
     {
         using var image=new Bitmap(size,size);
         using(var g=Graphics.FromImage(image))
         {
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-            g.Clear(Color.FromArgb(139,149,165));
+            g.Clear(app?Color.FromArgb(63,107,184):Color.FromArgb(139,149,165));
             if(photo!=null)
             {
                 using var bytes=new MemoryStream(photo);
@@ -63,7 +63,7 @@ internal static class AlertImages
         {
             g.SmoothingMode=SmoothingMode.AntiAlias;
             using var ink=new TextureBrush(image);
-            if(label!=null)g.FillEllipse(ink,0,0,size,size);
+            if(label!=null&&!app)g.FillEllipse(ink,0,0,size,size);
             else
             {
                 using var path=new GraphicsPath();
@@ -76,6 +76,29 @@ internal static class AlertImages
         using var stream=new MemoryStream();clipped.Save(stream,ImageFormat.Png);
         return stream.ToArray();
     }
+    // Toast 只读本地圆角 PNG。首次离线时用应用首字，独立缓存，不能挡住后续下载的正式图标。
+    internal static string? ToastIcon(string app,string name,string? source,string? folder=null)
+    {
+        var root=folder??Path.Combine(Icons,"Toasts");
+        try
+        {
+            var label=string.IsNullOrWhiteSpace(name)?app:name.Trim();
+            string key=Hash.Of(app.ToLowerInvariant()+(source==null?"-fallback-"+label:"-logo"));
+            string file=Path.Combine(root,key+".png");
+            if(File.Exists(file))return file;
+            Directory.CreateDirectory(root);
+            byte[] png=source==null?Render(null,label,96,true):Render(File.ReadAllBytes(source),null,96,true);
+            var temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{File.WriteAllBytes(temp,png);File.Move(temp,file,true);}
+            finally{File.Delete(temp);}
+            return file;
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException)
+        {
+            return source==null?null:ToastIcon(app,name,null,root);
+        }
+    }
+
     internal static string Thumbnail(byte[]? photo,string? label,int size)=>
         "data:image/png;base64,"+Convert.ToBase64String(Render(photo,label,size));
 
@@ -111,6 +134,12 @@ internal sealed partial class DeskWindow
 {
     private async Task<(byte[] Bytes,string Mime)?> ImageResource(string path)
     {
+        if(path.StartsWith("/wallpaper/",StringComparison.Ordinal))
+        {
+            if(_wallpaper==0||path!="/wallpaper/"+_wallpaper)return null;
+            var image=await Task.Run(_session!.Store.ReadWallpaper);
+            return image==null?null:(image,"image/jpeg");
+        }
         if(path.StartsWith("/avatar/",StringComparison.Ordinal))return await Task.Run(()=>_book.PhotoFile(path));
         if(path.StartsWith("/contact/",StringComparison.Ordinal))
         {

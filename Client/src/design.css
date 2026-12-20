@@ -15,7 +15,7 @@
  --spring:cubic-bezier(.22,.87,.22,1.15);--decel:cubic-bezier(.19,1,.32,1);
  font:16px/1.4 var(--font-sans);color-scheme:light;font-synthesis:none
 }
-:root.dark{
+:root.dark,.chatSurface.dark{
  color-scheme:dark;--bg:#000;--text:#f7f7f9;--title:#fff;--secondary:#b4b4bd;--tertiary:#a2a2aa;--hint:#a1a1a9;
  --fill:#2b2b30;--tint:#164174;--separator:#a6a6b137;--hover:#ffffff18;--hairline:#ffffff38;
  --group:#343438;--raised:#303034;--in:#28282b;--out:#299af9;--out-low:#087cf1;--action:#0a84ff;--link:#74bdff;
@@ -29,13 +29,15 @@ html,body,#app{margin:0;min-height:100dvh}
 .rounded-\[inherit\]{corner-shape:inherit}
 html{overflow-x:clip;overflow-y:auto;scrollbar-width:none;overscroll-behavior:none;overflow-anchor:none;scroll-padding:var(--top) 0 var(--bottom)}
 #app{isolation:isolate}
+/* 不新增布局框。玻璃按最近的背景色判断明暗，壁纸仍由独立底层绘制。 */
+.chatSurface{display:contents;background-color:var(--bg);color:var(--text)}
 html,body{background:var(--bg);color:var(--text)}
 body{user-select:none;line-break:strict;word-break:normal;text-autospace:normal;text-spacing-trim:trim-start}
 textarea,input{text-autospace:normal}
 :is(.bodyText,.help,.peer){overflow-wrap:anywhere;word-break:normal;text-wrap:pretty}
 :is(.rowtime,#confirmNumber,.rawUrl){text-autospace:no-autospace}
 .keepWord{white-space:pre}
-.rawUrl{line-break:anywhere}
+.rawUrl{line-break:anywhere;user-select:text}
 [hidden]{display:none!important}
 .sprite{position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;pointer-events:none}
 a{color:var(--link);text-decoration:underline;text-underline-offset:2.5px;text-decoration-thickness:1px;cursor:pointer}
@@ -54,7 +56,7 @@ button:disabled{cursor:default}
    从靠近正文的细节到顶边的低频色块逐层变化。过滤的只是下方消息。 */
 .scrollEdge{position:absolute;inset:0;z-index:-1;pointer-events:none;display:none}
 .chatEdge{position:fixed;inset:0 0 auto;height:calc(var(--top) + 16px);z-index:2}
-.underTop>.chatEdge{display:block}
+.underTop .chatEdge{display:block}
 .scrollEdge>i{
  position:absolute;inset:0 0 auto;height:var(--extent);
  backdrop-filter:blur(var(--blur));
@@ -108,7 +110,7 @@ html :is(.barGlass,.namePlate,.searchGlass,.sideSearchGlass,#composer,#dismiss):
  background-color:rgb(251 251 251 / 50%);backdrop-filter:none;border-color:transparent;
  box-shadow:0 4px 9px rgb(0 0 0 / 1.5%),inset 0 0 0 .5px rgb(0 0 0 / 15%),inset 0 7px 12px -5px #00000008;
 }
-html.dark :is(.barGlass,.namePlate,.searchGlass,.sideSearchGlass,#composer,#dismiss):not([data-glass-ready]){
+:is(html,.chatSurface).dark :is(.barGlass,.namePlate,.searchGlass,.sideSearchGlass,#composer,#dismiss):not([data-glass-ready]){
  background-color:rgb(105 105 105 / 33%);box-shadow:0 4px 9px #0000000a,inset 0 1px 1px -1px #ffffff8a,inset 0 -1px 1px -1px #ffffff8a
 }
 html [data-glass-popup]>[data-glass-card-shadow]{box-shadow:0 4px 12px #0000000d,0 1px 3px #00000006}
@@ -164,7 +166,8 @@ html::-webkit-scrollbar-thumb{background-color:transparent}
 .batch{display:flow-root}
 #older{align-self:center;font-size:13px;margin:1px 0 8px}
 #later{align-self:center;font-size:13px;margin:12px 0 56px}
-.stamp{margin:18px 0 10px;text-align:center;font-size:12px;line-height:17px;font-weight:500;color:var(--secondary);font-variant-numeric:tabular-nums;white-space:pre}
+.stamp{margin:18px 0 10px;text-align:center;font-size:12px;line-height:17px;font-weight:400;color:var(--secondary);text-autospace:no-autospace;white-space:pre}
+.stamp>span{font-weight:550}
 .batch:first-child>.stamp:first-child{margin-top:4px}
 .msg{display:flex;align-items:flex-end;position:relative;gap:8px;margin-top:11px;min-width:0;break-inside:avoid}
 .msg.next{margin-top:4px}
@@ -190,10 +193,13 @@ html::-webkit-scrollbar-thumb{background-color:transparent}
  background-attachment:fixed;color:white
 }
 /* 尾端从靠近底角的位置向下弯，收在气泡外缘以内。遮罩使用相对尺寸以跟随字号。 */
+.msg.end .bubble{
+ --tail:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 32'%3E%3Cpath d='M12 0H36V22C31 22 30.6 22 27.7 23.7C23.3 26.8 19 29.9 13.8 31.7C11.9 32.4 11.4 31.2 12.6 29.4C16.3 24 16.6 20.3 11.6 16Q8.5 13.3 12 0Z'/%3E%3C/svg%3E");
+}
 .msg.end .bubble::after{
  content:"";position:absolute;left:0;bottom:-.455em;width:1.636em;height:1.455em;
  pointer-events:none;z-index:-1;background-color:var(--in);
- mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 32'%3E%3Cpath d='M12 0H36V22C31 22 30.6 22 27.7 23.7C23.3 26.8 19 29.9 13.8 31.7C11.9 32.4 11.4 31.2 12.6 29.4C16.3 24 16.6 20.3 11.6 16Q8.5 13.3 12 0Z'/%3E%3C/svg%3E") center/100% 100% no-repeat
+ mask:var(--tail) center/100% 100% no-repeat
 }
 .msg.self.end .bubble::after{
  left:auto;right:0;
@@ -286,8 +292,8 @@ footer{bottom:0;padding:13px 16px 14px}
 .menuStamp{display:block;font-size:12px;padding:4px 12px 2px;color:var(--secondary)}
 .toolMenu,.composeMenu{font-size:14px;text-shadow:0 .5px 1.5px rgb(255 255 255 / 24%)}
 .toolMenu .menuShortcut{opacity:.68}
-.dark :is(.toolMenu,.composeMenu){text-shadow:0 .5px 1.5px rgb(0 0 0 / 26%)}
-.dark .toolMenu .menuShortcut{opacity:.76}
+.dark :is(.toolMenu,.composeMenu),:is(.toolMenu,.composeMenu)[data-glass-tone=dark]{text-shadow:0 .5px 1.5px rgb(0 0 0 / 26%)}
+.dark .toolMenu .menuShortcut,.toolMenu[data-glass-tone=dark] .menuShortcut{opacity:.76}
 .deskNotices{top:calc(var(--top) + 8px)!important}
 .opaque [data-glass-popup]{background:var(--raised)}
 :is(#panel,#auxPanel,#confirm,.contextList,[data-glass-toast])>span[aria-hidden].pointer-events-none.absolute.inset-0{
@@ -330,6 +336,11 @@ html[data-glass-tempo=quick] :is(#panel,#auxPanel,#confirm):not([data-ending-sty
 .panelContent{
  position:absolute;inset:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;overflow-anchor:none;
  padding:calc(var(--head-height) + 16px) var(--sheet-pad) 22px;scroll-padding:calc(var(--head-height) + 14px) 0 18px;outline:none
+}
+/* 只让从下方滚进模糊区的设置内容淡出。面板底色、标题和关闭按钮保持原样。 */
+#panel .panelContent.hasScroll{
+ mask-image:linear-gradient(to bottom,transparent 12px,#0002 calc(var(--head-height)*.38),
+   #0008 calc(var(--head-height)*.68),#000e calc(var(--head-height)*.91),#000 calc(var(--head-height) + 12px))
 }
 .panelContent:focus-visible{outline:2px solid var(--action);outline-offset:-2px;border-radius:inherit}
 .panelContent::-webkit-scrollbar{display:none}
@@ -379,6 +390,54 @@ html.opaque [data-glass-popup][data-glass-off]{backdrop-filter:none;background:v
 #fontPreview span{display:block;max-width:100%}
 .dark #fontPreview span{background:#414145}
 #font{padding:4px 0 12px}
+#wallpaperLayer{position:fixed;inset:0 0 0 var(--side);z-index:-1;pointer-events:none;overflow:hidden}
+#chatWallpaper{width:100%;height:100%;object-fit:cover}
+.hasWallpaper :is(#older,#later){
+ background:color-mix(in srgb,var(--bg) 82%,transparent);color:var(--text);border-radius:99px;corner-shape:round
+}
+.hasWallpaper #blank{background:radial-gradient(ellipse closest-side,var(--bg) 5%,transparent 100%)}
+/* 日期和时刻直接叠在图片上。浅色照片上的细字由柔和的局部投影托起。 */
+.hasWallpaper :is(.stamp,.extras,.receipt){
+ color:white;text-shadow:0 1px 4px #0006,0 0 1px #0003
+}
+.hasWallpaper :is(.receipt,.extras) .symbol{filter:drop-shadow(0 1px 2px #0005)}
+/* 同一层模糊和染色，遮罩取气泡与尾巴的并集，交叠处不会变深。 */
+.hasWallpaper:not(.opaque) .msg:not(.self) .bubble{background:transparent;color:white}
+.hasWallpaper:not(.opaque) .msg:not(.self) .bubble a{color:white}
+.hasWallpaper:not(.opaque) .msg:not(.self) .bubble::before,
+.hasWallpaper:not(.opaque) .wallpaperPreview span:first-of-type{
+ background:rgb(8 12 21 / 51%);backdrop-filter:blur(16px) saturate(125%);color:white
+}
+.hasWallpaper:not(.opaque) .msg:not(.self) .bubble::before{
+ content:"";position:absolute;z-index:-1;pointer-events:none;inset:0;border-radius:inherit;corner-shape:inherit
+}
+.hasWallpaper:not(.opaque) .msg.end:not(.self) .bubble::after{content:none}
+.hasWallpaper:not(.opaque) .msg.end:not(.self) .bubble::before{
+ inset:-.65em;padding:.65em;
+ mask:linear-gradient(black,black) content-box,
+   var(--tail) left .65em bottom .195em / 1.636em 1.455em no-repeat
+}
+.hasWallpaper:not(.opaque) .msg.end:not(.self) .bubble:not([data-one-line])::before{border-radius:2.3em}
+/* 底边只在壁纸层内取景。上边缘仍然覆盖滚动中的消息。 */
+.hasWallpaper:not(.opaque) .chatEdge{display:block}
+.hasWallpaper .chatEdge>span{background:linear-gradient(to bottom,#0003,transparent 95%)}
+.composeEdge{display:block;inset:auto 0 0;height:min(calc(var(--bottom) + 18px),106px);z-index:0}
+.composeEdge>i{inset:auto 0 0;mask-image:linear-gradient(to top,#000,#000 var(--solid),transparent)}
+.composeEdge>i:nth-child(1){--solid:45%}
+.composeEdge>i:nth-child(2){--extent:80%;--solid:28%}
+.composeEdge>i:nth-child(3){--extent:54%;--solid:12%}
+.composeEdge>span{position:absolute;inset:0;background:linear-gradient(to top,#0003,transparent)}
+.hasWallpaper:not(.opaque) :is(.namePlate .peer,#draft){text-shadow:0 1px 3px #0005}
+.hasWallpaper:not(.opaque) #draft::placeholder{color:#ffffffac}
+.wallpaperActions{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.wallpaperActions .plain{font-size:14px;padding:0 7px}
+#resetWallpaper{color:var(--secondary)}
+#chooseWallpaper{margin-right:-7px}
+.wallpaperPreview{background:var(--bg);position:relative;isolation:isolate;overflow:hidden;border-radius:16px;display:flex;flex-direction:column;gap:4px;padding:12px;margin:0 0 16px}
+.wallpaperPreview img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1}
+.wallpaperPreview span{font-size:13px;line-height:17px;border-radius:99px;corner-shape:round;background:var(--in);padding:6px 12px;align-self:flex-start}
+.wallpaperPreview span:last-child{align-self:flex-end;background:var(--out-low);color:white}
+@media(forced-colors:active){#wallpaperLayer{display:none}}
 /* RangeSlider sm 静止滑块为 132×68 个设计单位，轨道缩放为 8/32。
    阴影在滑块正下方，拖动后立即交还原库，松开时等弹簧接近静止再显现。 */
 #font .cursor-grab::before{
@@ -446,7 +505,7 @@ html.opaque [data-glass-popup][data-glass-off]{backdrop-filter:none;background:v
 }
 @media(prefers-contrast:more){
  :root{--out:#0066d7;--out-low:#005cbf;--secondary:#464648;--hint:#64646a;--hairline:#0006}
- :root.dark{--secondary:#ddd;--hint:#ddd;--hairline:#fff8}
+ :root.dark,.chatSurface.dark{--secondary:#ddd;--hint:#ddd;--hairline:#fff8}
  .windowButtons .symbol{opacity:1}
 }
 .opaque .chatEdge{display:none}

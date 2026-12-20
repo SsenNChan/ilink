@@ -6,6 +6,10 @@
 
 需要 Windows x64、.NET 8 桌面运行时和 Microsoft Edge WebView2。先在 Windows 中配对 iPhone，再到 iPhone 的蓝牙设备详情中允许共享通知和同步通讯录。打开 iLink，在「设置 → 通用」中选择手机。
 
+可在「设置 → 外观 → 聊天背景」选择图片或恢复默认。使用自定义背景时，聊天区固定为深色，边栏和设置仍跟随所选外观。背景图处理后加密保存在本机，原图不受影响。
+
+在「设置 → 通知」中按应用选择转发范围。缺少图标时会用应用标识向 Apple 查询，不上传通知内容。隐藏预览时也隐藏来源图标。
+
 本机只保留最近七天的聊天记录，清理时不会删除手机上的消息。暂不支持群聊、附件和通话。
 
 ## 构建
@@ -27,5 +31,6 @@ dotnet publish App/PokeDesk.csproj -c Release -r win-x64 --no-self-contained -p:
 
 - [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass) 提供玻璃控件和渲染引擎。上游还引用了 [Glisse](https://github.com/0kzh/glisse)、[Liquid Glass](https://github.com/Glass-HQ/liquid-glass)、[Liquid Glass Studio](https://github.com/iyinchao/liquid-glass-studio) 和 [Distortion Waves](https://github.com/Jakubantalik/Libraries.dev)。
 - [React](https://github.com/facebook/react)、[UI SDK](https://github.com/vercel-labs/ui) 和 [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) 用于构建界面。
+- [tlds](https://github.com/stephenmathieson/node-tlds) 提供离线识别网址所用的顶级域名列表。
 - [PingFangUI-VF](https://github.com/ACT-02/PingFangUI-VF) 提供可选的本地字体适配参考。
 - [WebView2](https://github.com/MicrosoftEdge/WebView2Feedback)、[Microsoft.Data.Sqlite](https://github.com/dotnet/efcore)、[SQLitePCLRaw](https://github.com/ericsink/SQLitePCL.raw) 和 [WiX](https://github.com/wixtoolset/wix) 支持桌面运行、数据存储和安装打包。

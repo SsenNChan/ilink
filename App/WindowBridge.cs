@@ -46,6 +46,7 @@ internal sealed partial class DeskWindow
         }
         Tell("settings",new {
             p.Transport,p.Theme,p.CtrlSend,p.Notify,p.Pin,p.Tray,p.AutoStart,p.Font,p.Acknowledged,p.ReduceMotion,p.ReduceGlass,p.Sidebar,p.SidebarHidden,p.Forward,p.Preview,p.SyncRead,p.StartPanel,
+            wallpaper=_wallpaper,
             chatMinimum=Preferences.ChatMinimum,railWidth=Preferences.RailWidth,
             systemMotion=SystemParameters.ClientAreaAnimation, highContrast=SystemParameters.HighContrast,
             dark=IsDark(),number=_book.Active is { } d?Address.Display(d.Number):""
@@ -238,6 +239,7 @@ internal sealed partial class DeskWindow
                     if (text.Length<=Target.MaxChars && text!=_draft && !_handlingSend)
                     { bool changed=(_draft?.Length>0)!=(text.Length>0);_book.Draft(_shown,text); _draft=text;if(changed)PublishInbox(); }
                     break;
+                case "wallpaper": await ChangeWallpaper(Str(data)=="reset");break;
                 case "prefs": UpdateSetting(data);break;
                 case "retry": if(!_connection.Sending){_connection.Reconnect();TrackNotifications(true);}break;
                 case "retryNotifications": TrackNotifications(true);break;

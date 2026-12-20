@@ -61,6 +61,17 @@ export function withCanvasCorners(source) {
     source=replaceOnce(source,'drawAround(around, document.body,', "drawAround(around, root.closest('.sheet') ?? document.body,");
   // 只有背景填充、渐变和裁切路径需要识别气泡的专用曲线。沿用本次绘制已读出的样式。
   if(source.includes('function drawDom(')){
+    // 固定的背景图比消息更早绘制。保留固定定位登记，滚动时镜片不能复用旧位置的照片。
+    source=replaceOnce(source,'      deferred.push({ element, opacity: parentOpacity })',
+      "      if (element.id === 'wallpaperLayer') { found?.pinned.push(element); walk(element, parentOpacity, true, style); return }\n      deferred.push({ element, opacity: parentOpacity })");
+    // 气泡的正文、点回与尾巴共用原尺寸，壁纸下的磨砂填充由伪元素绘制。
+    source=replaceOnce(source,'  const originX = origin.left',`  const wallpaper = document.documentElement.matches('.hasWallpaper:not(.opaque)')
+  const originX = origin.left`);
+    source=replaceOnce(source,'    const backdropBlur =',`    const frame = wallpaper && element.matches('.msg:not(.self) > .bubble')
+      ? getComputedStyle(element, '::before') : style
+    const backdropBlur =`);
+    source=replaceOnce(source,'.exec(style.backdropFilter)', '.exec(frame.backdropFilter)');
+    source=replaceOnce(source,'} else paintFrame(style, box, rounded)', '} else paintFrame(frame, box, rounded)');
     const path='ctx.roundRect(box.x, box.y, box.w, box.h, rounded())';
     if(!source.includes(path))throw Error('无法定位背景圆角');
     source=source.replaceAll(path,'ctx.roundRect(box.x, box.y, box.w, box.h, rounded(), style)');

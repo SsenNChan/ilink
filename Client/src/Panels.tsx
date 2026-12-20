@@ -168,12 +168,32 @@ function Notifications(){
     </div>:<p className="help">{query?'没有匹配的应用':'收到通知的应用会自动出现在这里，默认开启转发。'}</p>}
   </section>
 }
+function WallpaperSettings(){
+  const {prefs:p,wallpaperBusy}=useDesk('prefs','wallpaperBusy')
+  const active=p.wallpaper>0
+  return <div className="settingGroup wallpaperGroup">
+    <div className="pickerRow">
+      <span className="pickerLabel">聊天背景</span>
+      <div className="wallpaperActions">
+        {active&&<button className="plain" id="resetWallpaper" disabled={wallpaperBusy} onClick={()=>post('wallpaper','reset')}>恢复默认</button>}
+        <button className="plain" id="chooseWallpaper" disabled={wallpaperBusy} onClick={()=>post('wallpaper','pick')}>
+          {wallpaperBusy?'处理中…':active?'更换图片':'选择图片'}
+        </button>
+      </div>
+    </div>
+    {active&&<div className="wallpaperPreview" aria-hidden="true">
+      <img src={'/wallpaper/'+p.wallpaper} alt=""/>
+      <span>你好</span><span>明天见</span>
+    </div>}
+  </div>
+}
 function Appearance(){
   const {prefs}=useDesk('prefs')
   return <section id="appearance" aria-label="外观">
     <div className="settingGroup pickers">
       <Picker id="theme" label="外观模式" options={themes} value={prefs.theme} onChange={s=>setting('theme',s)}/>
     </div>
+    <WallpaperSettings/>
     <div className="settingGroup fontGroup">
       <div id="fontPreview"><span ref={observeBubble}>明天10点，带上iPhone。</span></div>
       <div id="font" style={{'--thumb-x':((prefs.font-13)/15*100)+'%'} as CSSProperties}>

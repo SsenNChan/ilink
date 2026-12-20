@@ -32,10 +32,13 @@ function picker(lens:DeskLens,dark:boolean,opaque:boolean){
   lens.tune={...lens.tune,...edge,mirror:0}
   Object.assign(glass,{frost,blur,blurMix:1,dispersion:0})
 }
-function applyMaterial(host:HTMLElement,lens:DeskLens){
+function applyMaterial(host:HTMLElement,lens:DeskLens,chat:boolean){
   const glass=lens.refraction
   const root=document.documentElement.classList
-  const dark=root.contains('dark'),opaque=root.contains('opaque')
+  // 弹出的菜单可能挂在 body 上，沿用触发控件传给它的玻璃色调。
+  const dark=root.contains('dark')||root.contains('hasWallpaper')&&
+    (chat||host.hasAttribute('data-glass-popup')&&host.dataset.glassTone==='dark')
+  const opaque=root.contains('opaque')
   if(!glass){
     // 实色操作保留按钮颜色，只去掉过亮的内圈。
     lens.shadow=0
@@ -88,13 +91,13 @@ export function getGlassEngine():GlassEngine|null {
       const host=view.canvas.parentElement
       if(host?.matches(surfaces)&&!saved.has(view)){
         const source=view.lens
-        const anchor=host.classList.contains('pickerButton')
+        const anchor=host.classList.contains('pickerButton'),chat=!!host.closest('.chatSurface')
         saved.set(view,source)
         view.lens=refresh=>{
           const lens=source(refresh)
           // grow 的第一段和最后一段在按钮内外分开绘制。仅静止时省去按钮的镜片。
           if(anchor&&!host.matches('[aria-expanded=true],[data-glass-morphing]'))return null
-          if(lens)applyMaterial(host,lens)
+          if(lens)applyMaterial(host,lens,chat)
           return lens
         }
       }

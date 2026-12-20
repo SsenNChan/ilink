@@ -46,10 +46,11 @@ internal static partial class Program
             await wait($"one('#m21 .tapback')?.dataset.kind==='{kinds[i]}'");
             await check("all('.tapback').length===1 && lastBody===one('#m21 .bodyText') && all('.msg').length===21 && onBottom()");
         }
-        Inject(Row("late-remove",79,false,"Removed an exclamation from “1”"),
+        Inject(Row("replay",74,false,"小岛 questioned “1”"),
+            Row("late-remove",79,false,"Removed an exclamation from “1”"),
             Row("signal",80,false,"好的。"));
         await wait("all('.msg').length===22");
-        await check("one('#m21 .tapback').dataset.kind==='question' && !one('#rows').innerText.includes('Removed')");
+        await check("one('#m21 .tapback').dataset.kind==='question' && !one('#rows').innerText.includes('Removed') && !one('#rows').innerText.includes('questioned')");
         Inject(Row("remove",81,false,"Removed a question mark from “1”"));
         await wait("!one('.tapback')");
         await check("lastBody===one('#m21 .bodyText') && draft.value==='草稿保留' && draft.selectionStart===1 && draft.selectionEnd===3");

@@ -26,18 +26,19 @@ export type GlobalHit={thread:number;id:number;at:number;body:string}
 export type Overlay='new'|'details'|null
 type Directory={loading:boolean;rows:{name:string;number:string;photo?:string}[]}
 export type Filter='all'|'unread'
-export type Settings={theme:string;dark:boolean;pin:boolean;notify:boolean;
+export type Settings={wallpaper:number;theme:string;dark:boolean;pin:boolean;notify:boolean;
   ctrlSend:boolean;tray:boolean;autoStart:boolean;acknowledged:boolean;number:string;font:number;
   transport:string;forward:boolean;preview:'hidden'|'sender'|'full';syncRead:boolean;chatMinimum:number;railWidth:number;sidebar:number;sidebarHidden:boolean;startPanel:boolean;reduceGlass:boolean;reduceMotion:boolean;systemMotion:boolean;highContrast:boolean}
 type Page={rows:Entry[];total:number;query:string;focus:number;newer?:number;partial?:boolean}
 type View={
-  prefs:Settings;contact:Contact;link:Link;epoch:number;devices:Device[];maximize:boolean
+  wallpaperBusy:boolean;prefs:Settings;contact:Contact;link:Link;epoch:number;devices:Device[];maximize:boolean
   thread:number;rev:number;canSend:boolean;address:string;threads:Thread[];phone:Phone;panelState:string;overlay:Overlay;directory:Directory
   filter:Filter;sidebarOpen:boolean;globalTerm:string;hits:GlobalHit[];looking:boolean;hasMoreHits:boolean
   page:Page;term:string;search:boolean;hit:number;section:Section|null;confirm:boolean
   draft:string;pending:string;composing:boolean;started:boolean;submitted:boolean
 }
 let view:View={
+  wallpaperBusy:false,
   prefs:{dark:false,font:16,theme:'system',transport:'bt',sidebar:302,systemMotion:true,number:''} as Settings,
   link:{code:'connecting',ready:false,title:'正在连接',detail:'正在检查 iPhone 连接。',via:'',canOpen:false},
   contact:{name:'',photo:''},epoch:0,devices:[],maximize:false,
@@ -355,6 +356,7 @@ export function start(){
         change({draft:value.draft,started:true,maximize:value.maximized})
         initialized();break
       case 'settings':applyPrefs(value);break
+      case 'wallpaperBusy':change({wallpaperBusy:value});break
       case 'thread':threadChanged(value);break
       case 'inbox':change({threads:value.rows});break
       case 'inboxPatch':{

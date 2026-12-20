@@ -290,6 +290,8 @@ internal static partial class Program
             verify(VerificationCode.Find(textSample)==expected,"验证码样本不符 "+textSample);
         verify(AlertAction.ForMessage(new Dialog(3,"test","12345"),new MessageAlert(2,"验证码 123456"),false)==null,"合并提醒误提供复制");
         verify(AlertAction.ForApp("com.test.app","Your security code is AX97JY") is {Reply:false,Code:"AX97JY"},"应用通知复制操作错误");
+        var gmail=Previews.Show("full","Gmail","Example","Your verification code\nAX97JY is valid for 10 minutes.");
+        verify(AlertAction.ForApp("com.google.Gmail",gmail.Body) is {Reply:false,Code:"AX97JY"},"邮件通知的主题和正文应一起识别验证码");
         foreach(var (textSample,expected) in samples.Take(3))
         {
             var action=AlertAction.ForMessage(new Dialog(3,"test","12345"),new MessageAlert(1,textSample),true);

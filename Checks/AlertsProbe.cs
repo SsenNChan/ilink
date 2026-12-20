@@ -55,9 +55,11 @@ internal static partial class Program
             using var g=System.Drawing.Graphics.FromImage(bmp);g.Clear(System.Drawing.Color.DodgerBlue);
             bmp.Save(picture,System.Drawing.Imaging.ImageFormat.Png);
         }
+        var logo=AlertImages.ToastIcon("local.test","示例",picture,folder);
+        if(logo==null){Directory.Delete(folder,true);return 5;}
         const string sample="本机通知测试 使用代码 042683 进行安全验证，有效期 10 分钟";
         var action=AlertAction.ForMessage(new Dialog(3,"local","12345"),new MessageAlert(1,sample),true);
-        xml.LoadXml(DesktopAlerts.Xml("iLink",sample,"notifications",picture,action,tag));
+        xml.LoadXml(DesktopAlerts.Xml("iLink",sample,"notifications",logo,action,tag));
         var test=new ToastNotification(xml){SuppressPopup=true,Group="local-test",Tag=tag,ExpirationTime=DateTimeOffset.Now.AddMinutes(1)};
         Console.WriteLine("Notifier "+notifier.Setting);
         test.Failed+=(_,e)=>Console.WriteLine("Failure: "+e.ErrorCode.HResult.ToString("X8"));
@@ -68,7 +70,7 @@ internal static partial class Program
             {
                 await Task.Delay(160);
                 var rows=ToastNotificationManager.History.GetHistory(DesktopAlerts.AppId);
-                if(rows.Any(t=>t.Tag==tag&&t.Group=="local-test"&&t.Content.GetXml().Contains("本机通知测试")&&t.Content.GetXml().Contains("hint-inputId")&&t.Content.GetXml().Contains("appLogoOverride")&&t.Content.GetXml().Contains("Verification code: 042683")&&t.Content.GetXml().Contains("placement=\"contextMenu\"")))
+                if(rows.Any(t=>t.Tag==tag&&t.Group=="local-test"&&t.Content.GetXml().Contains("本机通知测试")&&t.Content.GetXml().Contains("hint-inputId")&&t.Content.GetXml().Contains("appLogoOverride")&&t.Content.GetXml().Contains(new Uri(logo).AbsoluteUri)&&t.Content.GetXml().Contains("Verification code: 042683")&&t.Content.GetXml().Contains("placement=\"contextMenu\"")))
                 {
                     Console.WriteLine("Windows preview, reply, avatar and verification attribution and context action OK.");
                     return 0;

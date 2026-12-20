@@ -1,3 +1,5 @@
+import {useLayoutEffect,type ReactNode} from 'react'
+import {refreshChat} from './popup-backdrop'
 import {createRoot} from 'react-dom/client'
 import {flushSync} from 'react-dom'
 import {GlassToaster} from '@/components/liquid-glass/glass-toast'
@@ -6,19 +8,36 @@ import {Header,Composer,ResizeEdges} from './Controls'
 import {Messages} from './Messages'
 import {Panels} from './Panels'
 import {Sidebar,Lamps,ExtraPanels} from './Sidebar'
-import {focus,post,read,start,useDesk} from './session'
+import {focus,opaque,post,read,start,useDesk} from './session'
 import {chatSize,loadType} from './typography'
 
 // 用原库示例的全局开关，菜单、下拉选择、按钮与标签统一继承 Quick。
 setGlassTempo('quick')
+function ChatSurface({children}:{children:ReactNode}){
+  const {prefs:p}=useDesk('prefs')
+  const visible=p.wallpaper>0&&!p.highContrast
+  useLayoutEffect(()=>{
+    document.documentElement.classList.toggle('hasWallpaper',visible)
+    refreshChat()
+  },[visible,p.wallpaper,p.dark])
+  return <div className={visible?'chatSurface dark':'chatSurface'} data-theme={visible?'dark':undefined}>
+    {visible&&<div id="wallpaperLayer" aria-hidden="true">
+      <img id="chatWallpaper" alt="" src={'/wallpaper/'+p.wallpaper} decoding="async" onLoad={refreshChat}/>
+      {!opaque(p)&&<div className="scrollEdge composeEdge"><i/><i/><i/><span/></div>}
+    </div>}
+    {children}
+  </div>
+}
 function Desk(){
   const {rev}=useDesk('rev')
   return <>
     <Sidebar/>
     <Lamps/>
-    <Messages key={rev}/>
-    <Header/>
-    <Composer/>
+    <ChatSurface>
+      <Messages key={rev}/>
+      <Header/>
+      <Composer/>
+    </ChatSurface>
     <ResizeEdges/>
     <Panels/>
     <ExtraPanels/>

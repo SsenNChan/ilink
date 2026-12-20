@@ -105,6 +105,7 @@ internal static partial class Program
         Directory.CreateDirectory(directory);
         CheckTapbackHistory(directory,Verify);
         CheckStorage(directory,Verify);
+        CheckImages(directory,Verify);
         await CheckInbox(directory,Verify);
         string path=Path.Combine(directory,"check.db");
         string secret="draft-"+Guid.NewGuid().ToString("N");

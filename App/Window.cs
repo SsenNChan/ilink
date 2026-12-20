@@ -47,6 +47,7 @@ internal sealed partial class DeskWindow
     private void BeginSession(Launch.Session local)
     {
         _session=local;
+        _wallpaper=local.Store.HasWallpaper()?1:0;
         _draft=local.Draft;
         ConfigureFrame();
         _connection.StateChanged+=()=>Ui(PublishState);
@@ -262,7 +263,8 @@ internal sealed partial class DeskWindow
             {
                 if(e.Request.Method=="GET"&&(e.Request.Uri.StartsWith(Origin+"avatar/",StringComparison.Ordinal)||
                     e.Request.Uri.StartsWith(Origin+"contact/",StringComparison.Ordinal)||
-                    e.Request.Uri.StartsWith(Origin+"app-icon/",StringComparison.Ordinal)))
+                    e.Request.Uri.StartsWith(Origin+"app-icon/",StringComparison.Ordinal)||
+                    e.Request.Uri.StartsWith(Origin+"wallpaper/",StringComparison.Ordinal)))
                 {
                     using var avatarRequest=e.GetDeferral();
                     var path=e.Request.Uri[(Origin.Length-1)..];

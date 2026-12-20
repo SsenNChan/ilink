@@ -55,7 +55,7 @@ internal static partial class Program
                 if(delta.Length<250||delta[delta.Length*95/100]>2||delta.Average()>1)
                     throw new Exception("滚动使面板圆角底色偏移");
             }
-            // 检查模糊仍在工作。条纹从滚动内容中穿过标题下方，上沿应模糊、无染色，底部清晰。
+            // 条纹从下往上进入标题区，先模糊，再逐渐淡出至面板本色。
             await js("""
                 window.sheetPattern=document.createElement('div');
                 sheetPattern.style.cssText='position:absolute;top:0;left:35%;width:30%;height:160px;z-index:1;pointer-events:none;background:repeating-linear-gradient(to right,#222 0 4px,#ddd 4px 8px)';
@@ -67,12 +67,15 @@ internal static partial class Program
                 int cx=(int)Math.Round((xy[0]+xy[2])*d/2),y=(int)Math.Round((xy[1]+offset)*d);
                 return Enumerable.Range(cx-(int)(32*d),(int)(64*d)).Select(x=>(int)pattern.GetPixel(x,y).R).ToArray();
             }
-            var upper=Band(8);var lower=Band(126);
+            var upper=Band(8);var middle=Band(54);var lower=Band(126);
+            int sheet=dark?21:242;
             int contrast(int[] band)=>band.Max()-band.Min();
-            Console.WriteLine($"SHEET BLUR {name} upper={contrast(upper)} lower={contrast(lower)} mean={upper.Average():F2}");
-            await js("sheetPattern.remove()");
-            if(contrast(upper)>20||contrast(lower)<160||Math.Abs(upper.Average()-127.5)>6)
-                throw new Exception("设置页渐进模糊或底色异常");
+            Console.WriteLine($"SHEET BLUR {name} upper={upper.Average():F2} middle={middle.Average():F2} lower={lower.Average():F2} contrast={contrast(middle)}/{contrast(lower)}");
+            await js("sheetPattern.remove();one('.panelContent').scrollTop=115");
+            await capture("sheet-fade-"+name);
+            if(Math.Abs(upper.Average()-sheet)>3||contrast(upper)>5||contrast(lower)<160||
+                Math.Abs(middle.Average()-sheet) is <10 or >80||contrast(middle)>40)
+                throw new Exception("设置内容没有随模糊逐渐淡出至面板底色");
         }
         await js("$('dismiss').click()");
         await wait("!$('panel')");

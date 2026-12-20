@@ -43,7 +43,7 @@ internal sealed partial class Inbox
     {
         _root=root;
         _device=device;
-        var index=root.ReadConfig<InboxIndex>("dialogs-v1");
+        var index=root.Dialogs;
         FirstRun=index==null;
         if(index==null)
         {
@@ -74,13 +74,17 @@ internal sealed partial class Inbox
             _savedActive=_active;
             if(Active==null)_active=Rows().FirstOrDefault()?.Id??-1;
             if(Active is { } restored)Refresh(restored.Id,true);
+            // 旧版本可能把带姓名的点回存成未打开会话的最后一条预览。
+            foreach(var row in index.Rows)
+                if(row.Id!=_active&&row.Device==device&&!row.Mine&&TapbackNotice.Parse(row.Preview,row.Label) is {Named:true})
+                    Refresh(row.Id);
         }
         MapNumbers();
     }
     private void Save()
     {
         _ordered=null;
-        _root.SaveConfig("dialogs-v1",new InboxIndex(_active,_items.Values.ToList()));
+        _root.SaveDialogs(new InboxIndex(_active,_items.Values.ToList()));
         RememberActive();
     }
     internal string Device {get{lock(Sync)return _device;}}
@@ -209,7 +213,9 @@ internal sealed partial class Inbox
             if(Get(id) is not { } d)return;
             var store=_root.For(id);
             var last=store.Get("",1,out _).LastOrDefault();
-            var update=d with{At=last?.At??0,Preview=MessageAlert.Line(last?.Body??"",160),
+            var unseen=d.Unseen;
+            if(unseen?.Any(store.IsTapbackRow)==true)unseen=unseen.Where(id=>!store.IsTapbackRow(id)).ToArray();
+            var update=d with{At=last?.At??0,Preview=MessageAlert.Line(last?.Body??"",160),Unseen=unseen,
                 Mine=last?.Mine??false,LastId=last?.Id??0,HasDraft=store.Draft.Length>0};
             if(d==update)return;
             _items[id]=update;_ordered=null;

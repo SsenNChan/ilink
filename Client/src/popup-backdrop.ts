@@ -1,6 +1,6 @@
 // 消息在原地更新时也要让镜片在下一帧重取背景。共用一个观察器，不监听滚动条和玻璃本身。
 const chatReaders=new Set<()=>void>()
-const refreshChat=()=>{for(const refresh of chatReaders)refresh()}
+export const refreshChat=()=>{for(const refresh of chatReaders)refresh()}
 export function readChatBehind(host:HTMLElement,refresh:()=>void){
   if(!host.closest('.sheet'))chatReaders.add(refresh)
   return ()=>chatReaders.delete(refresh)

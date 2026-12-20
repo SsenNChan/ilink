@@ -20,7 +20,11 @@ internal static class StoreIcons
         lock(Pending)
         {
             if(Pending.TryGetValue(app,out var task))return task;
-            if(Retry.GetValueOrDefault(app)>Environment.TickCount64)return Task.FromResult<string?>(null);
+            if(Retry.GetValueOrDefault(app)>Environment.TickCount64)
+            {
+                var file=AlertImages.IconPath(app);
+                return Task.FromResult(File.Exists(file)?file:null);
+            }
             return Pending[app]=Task.Run(()=>Download(app));
         }
     }

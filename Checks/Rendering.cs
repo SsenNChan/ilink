@@ -77,9 +77,32 @@ internal static partial class Program
             (1350,true,"不错，周五晚上提醒我带相机。"),
             (1361,false,"好，周五晚上 8 点提醒你。"),
         };
+        bool wallpaper=Environment.GetEnvironmentVariable("ILINK_CHECK_WALLPAPER")=="1";
+        if(wallpaper)
+        {
+            data.SetWallpaper(SampleWallpaper());
+            samples[0]=(0,false,"test");
+            samples[2]=(15,false,"e");
+        }
+        bool links=Environment.GetEnvironmentVariable("ILINK_CHECK_LINKS")=="1";
+        if(links)
+        {
+            samples[6]=(1200,true,"邮箱 user@example.org 版本 1.2.3 文件 notes.txt Console.WriteLine ftp://example.org https://name@example.org/x");
+            samples[7]=(1211,false,"请看（www.example.org:8080/wiki/A_(B)?v=2&lang=en#more），还有 http://example.net/a。");
+            samples[8]=(1214,false,"测试网址：");
+            samples[9]=(1220,false,"\U0001F517 view-link.cx/AbC123");
+            samples[10]=(1350,true,"example.com/"+new string('x',180)+"?a=1&b=2");
+            samples[11]=(1361,false,"访问example.com，或看 example.org。");
+        }
         bool typeOnly=Environment.GetEnvironmentVariable("POKEDESK_CHECK_TYPE")=="1";
         if(typeOnly)samples=TypeSamples();
-        data.Import(samples.Select((m,i)=>new Observed("demo","item"+i,start+1000L*m.Seconds,m.Out,m.Text)));
+        long SampleTime(int i,int seconds)
+        {
+            if(!wallpaper)return start+1000L*seconds;
+            int daysAgo=i<3?2:i<6?1:0;
+            return new DateTimeOffset(DateTime.Today.AddDays(-daysAgo)).ToUnixTimeMilliseconds()+1000L*seconds;
+        }
+        data.Import(samples.Select((m,i)=>new Observed("demo","item"+i,SampleTime(i,m.Seconds),m.Out,m.Text)));
         using var launch=new Launch(existing:data,transport:()=>sim,profile:Path.Combine(root,"TestWindow"));
         bool trayStart=Environment.GetEnvironmentVariable("POKEDESK_CHECK_TRAY")=="1";
         var w=new DeskWindow(launch,trayStart);
@@ -230,6 +253,81 @@ internal static partial class Program
                     """);
                 await Wait("all('.msg').length===12 && screenReady() && draft");
                 await Wait("one('#state .peer')?.innerText==='小岛'");
+                if(links)
+                {
+                    await AssertJs("!one('#m7 a') && all('#rows a').length===6");
+                    await AssertJs("all('#m8 a').map(a=>a.href).join(' ')==='https://www.example.org:8080/wiki/A_(B)?v=2&lang=en#more http://example.net/a'");
+                    await AssertJs("one('#m10 a').textContent==='view-link.cx/AbC123' && one('#m10 a').href==='https://view-link.cx/AbC123'");
+                    await AssertJs("getComputedStyle(one('#m10 a')).textDecorationLine==='underline' && !one('#m10 a').draggable");
+                    await AssertJs("one('#m11 a').getClientRects().length>1 && one('#m11 a').href.endsWith('?a=1&b=2') && okBounds()");
+                    await AssertJs("one('#m12 .bodyText').textContent==='访问example.com，或看 example.org。'");
+                    List<string> opened=[];
+                    view.WebMessageReceived+=(_,e)=>{
+                        using var msg=JsonDocument.Parse(e.WebMessageAsJson);
+                        if(msg.RootElement.GetProperty("type").GetString()=="link")
+                            opened.Add(msg.RootElement.GetProperty("value").GetString()!);
+                    };
+                    await Js("toBottom();window.link=one('#m10 a');getSelection().selectAllChildren(link);link.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}))");
+                    await AssertJs("String(getSelection())==='view-link.cx/AbC123'");
+                    await Js("getSelection().removeAllRanges();link.click();$('find').click()");
+                    await Wait("$('query')");
+                    await Js("typeIn($('query'),'AbC123')");
+                    await Wait("one('#rows a mark')");
+                    await Js("one('#rows a mark').click()");
+                    for(int i=0;opened.Count<2&&i<40;i++)await Task.Delay(15);
+                    await AssertJs("$('query') && one('#rows a mark') && all('.msg').length===1");
+                    if(!opened.SequenceEqual(new[]{"https://view-link.cx/AbC123","https://view-link.cx/AbC123"})||errors.Count>0)
+                        throw new Exception("链接点击、选择或搜索操作异常 "+string.Join(" ",opened));
+                    Console.WriteLine("LINKS PASS");
+                    result=0;return;
+                }
+                if(wallpaper)
+                {
+                    await Wait("$('chatWallpaper')?.naturalWidth===2560");
+                    await AssertJs("box('#chatWallpaper').left===box('#upper').left && getComputedStyle($('chatWallpaper')).objectFit==='cover'");
+                    await AssertJs("one('#wallpaperLayer > .composeEdge') && getComputedStyle($('wallpaperLayer')).zIndex==='-1' && all('.composeEdge > i').length===3");
+                    await AssertJs("all('.composeEdge > i').every(n=>getComputedStyle(n).backdropFilter.startsWith('blur(')) && box('.composeEdge').bottom===innerHeight && !one('#rows .composeEdge')");
+                    await AssertJs("all('.msg:not(.self) .bubble').every(n=>getComputedStyle(n,'::before').backdropFilter.includes('blur(') && getComputedStyle(n).color==='rgb(255, 255, 255)')");
+                    await AssertJs("all('.msg.end:not(.self) .bubble').every(n=>getComputedStyle(n,'::before').maskImage.includes('url(') && getComputedStyle(n,'::after').content==='none')");
+                    await AssertJs("one('.self .bubble') && getComputedStyle(one('.self .bubble')).backgroundImage.includes('linear-gradient')");
+                    await AssertJs("all('.stamp>span').map(n=>n.innerText).join(',').match(/^星期[日一二三四五六],昨天,今天$/) && getComputedStyle(one('.stamp')).backgroundColor==='rgba(0, 0, 0, 0)'");
+                    await Js("window.scheme=selector=>getComputedStyle(one(selector)).colorScheme;window.chatDark=()=>['main','#upper','footer'].every(s=>scheme(s)==='dark')");
+                    await AssertJs("chatDark() && scheme('#sidebar')==='light' && !pane.classList.contains('dark') && getComputedStyle($('chatWallpaper')).opacity==='1'");
+                    await Wait("['#composer','#state','.tools','.composeTools'].every(s=>one(s).dataset.glassTone==='dark')");
+                    await Capture("ilink-wallpaper");
+                    await Js("$('find').click()");
+                    await Wait("$('query') && scheme('#query')==='dark' && one('.searchGlass').dataset.glassTone==='dark'");
+                    await Js("$('cancelSearch').click()");
+                    await Wait("!$('query')");
+                    await Js("$('more').click()");
+                    await Wait("one('.toolMenu')?.dataset.glassTone==='dark'");
+                    await Js("pressKey(one('.toolMenu'),'Escape')");
+                    await Wait("!one('.toolMenu')");
+                    await Js("pref('sidebarHidden',true);pref('theme','dark');pane.scrollTop=0");
+                    await Wait("pane.classList.contains('dark')&&chatDark()&&box('#chatWallpaper').left===0");
+                    await AssertJs("box('#chatWallpaper').top===0&&box('#chatWallpaper').height===innerHeight");
+                    await Capture("ilink-wallpaper-dark");
+                    await Js("pref('reduceGlass',true)");
+                    await Wait("pane.classList.contains('opaque')&&!one('.composeEdge')&&getComputedStyle(one('.msg:not(.self) .bubble'),'::before').content==='none'");
+                    await Js("pref('reduceGlass',false)");
+                    await Wait("one('.composeEdge')");
+                    await Js("pref('theme','light');pref('sidebarHidden',false)");
+                    await Wait("chatDark() && scheme('#sidebar')==='light' && box('#chatWallpaper').left>0");
+                    await Js("pressKey(draft,',',{ctrlKey:true})");
+                    await Wait("$('general')");
+                    await Js("pickOption('sections','外观')");
+                    await Wait("$('resetWallpaper')&&one('.wallpaperPreview img').naturalWidth===2560");
+                    await AssertJs("sameInsets('#sections','.wallpaperGroup','.fontGroup') && one('.panelContent').scrollWidth===one('.panelContent').clientWidth");
+                    await AssertJs("scheme('#panel')==='light' && chatDark() && getComputedStyle(one('.wallpaperPreview img')).opacity==='1' && !one('.wallpaperGroup [role=slider],.wallpaperGroup input[type=range]')");
+                    await Capture("ilink-wallpaper-settings");
+                    await Js("$('resetWallpaper').click()");
+                    await Wait("!$('chatWallpaper')&&!$('resetWallpaper')&&$('chooseWallpaper')");
+                    await AssertJs("!$('wallpaperLayer')&&!one('.composeEdge')&&getComputedStyle(one('.msg:not(.self) .bubble'),'::before').content==='none'");
+                    await Wait("['main','#upper','footer','#sidebar','#panel'].every(s=>scheme(s)==='light') && $('composer').dataset.glassTone==='light'");
+                    if(data.HasWallpaper()||errors.Count>0)throw new Exception("背景重置或渲染出错 "+string.Join("\n",errors.Take(3)));
+                    Console.WriteLine("WALLPAPER PASS");
+                    result=0;return;
+                }
                 if(Environment.GetEnvironmentVariable("POKEDESK_CHECK_READ")=="1")
                 {
                     await CheckOpenConversation(w,sim,Js,Wait,AssertJs);

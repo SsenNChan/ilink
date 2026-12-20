@@ -27,8 +27,8 @@ const Message=memo(function Message({item,prev,next,term,name,current}:{item:Ent
   const pop=!!item.tapback&&item.tapback.kind!==previousMark.current
   useLayoutEffect(()=>{previousMark.current=item.tapback?.kind},[item.tapback])
   useLayoutEffect(()=>{if(bubble.current)messageText(bubble.current,item.body,term)},[item.body,term])
-  const stamp=dateOf(item.at)+'  '+timeOf(item.at)
-  const heading=!prev||term&&timeOf(item.at)!==timeOf(prev.at)||item.at-prev.at>=300000||dateOf(item.at)!==dateOf(prev.at)
+  const dayLabel=dateOf(item.at),clock=timeOf(item.at),stamp=dayLabel+' '+clock
+  const heading=!prev||term&&clock!==timeOf(prev.at)||item.at-prev.at>=300000||dayLabel!==dateOf(prev.at)
   const end=!!term||!close(item,next)
   const single=item.body.length<=2&&Array.from(item.body).length===1
   const classes=['msg',item.mine?'self':'',end?'end':'',!term&&close(prev,item)?'next':'',current?'current':'',single?'single':'',
@@ -37,7 +37,7 @@ const Message=memo(function Message({item,prev,next,term,name,current}:{item:Ent
   const hint=term?stamp+'，查看上下文':(item.mine?'我':name)+'，'+stamp
   const locate=()=>{if(term&&read().term.trim()===term&&!String(window.getSelection()))endSearch(item.id)}
   return <>
-    {heading&&<div className="stamp">{stamp}</div>}
+    {heading&&<div className="stamp"><span>{dayLabel}</span> {clock}</div>}
     <div id={'m'+item.id} data-mid={item.id} className={classes} data-state={item.state}>
       <div className="bubble" ref={observeBubble} aria-label={hint} dir="auto" tabIndex={term?0:-1}
         onClick={locate} onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'){e.preventDefault();locate()}}}>

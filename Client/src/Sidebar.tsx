@@ -12,8 +12,7 @@ function when(at:number){
   if(!at)return ''
   const d=new Date(at),today=dateOf(at)
   if(today==='今天')return timeOf(at)
-  if(today==='昨天')return today
-  if(Date.now()-at<6*86400000&&at<Date.now())return '星期'+'日一二三四五六'[d.getDay()]
+  if(today==='昨天'||today.startsWith('星期'))return today
   return d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate()
 }
 function label(t:Thread){return t.name||t.number}

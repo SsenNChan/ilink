@@ -2,7 +2,7 @@ namespace PokeDesk.Core;
 
 // 只给界面传当前有效的点回，正文始终为原消息。手机返回的兼容文本仍原样加密保存。
 internal sealed record Tapback(string Kind,long At);
-internal readonly record struct TapbackNotice(string Kind,bool Removed,string Quote)
+internal readonly record struct TapbackNotice(string Kind,bool Removed,string Quote,bool Named=false)
 {
     private static readonly (string Kind,string Add,string Remove)[] Forms=
     [
@@ -15,21 +15,32 @@ internal readonly record struct TapbackNotice(string Kind,bool Removed,string Qu
     ];
 
     // 整条消息必须符合一个完整模板。不在正文中搜索关键词，也不拆开引号内的换行和嵌套引号。
-    internal static TapbackNotice? Parse(string body)
+    internal static TapbackNotice? Parse(string body,string sender="")
     {
         var s=body.AsSpan().Trim();
         if(s.Length<9 || s[^1] is not ('”' or '"'))return null;
+        // 重新连接后 MAP 会把 Liked 改写为「联系人名 liked」。仅接受本会话的完整名称。
+        if(ParseForm(s,false) is { } plain)return plain;
+        if(sender.Length==0||s.Length<=sender.Length||!s.StartsWith(sender,StringComparison.Ordinal)||
+            s[sender.Length] is not (' ' or '\u00a0' or '\u202f'))return null;
+        return ParseForm(s[sender.Length..].TrimStart(),true);
+    }
+
+    private static TapbackNotice? ParseForm(ReadOnlySpan<char> s,bool named)
+    {
+        if(s.Length<9)return null;
+        var comparison=named?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
         char open=s[^1]=='”'?'“':'"';
         foreach(var (kind,add,remove) in Forms)
         {
-            bool removed=s.StartsWith(remove,StringComparison.Ordinal);
+            bool removed=s.StartsWith(remove,comparison);
             string prefix=removed?remove:add;
-            if(!removed&&!s.StartsWith(add,StringComparison.Ordinal))continue;
+            if(!removed&&!s.StartsWith(add,comparison))continue;
             int n=prefix.Length;
             if(s.Length<=n+3 || s[n] is not (' ' or '\u00a0' or '\u202f') || s[n+1]!=open)continue;
             var quote=s[(n+2)..^1];
             if(quote.IsWhiteSpace())return null;
-            return new(kind,removed,quote.ToString().ReplaceLineEndings("\n"));
+            return new(kind,removed,quote.ToString().ReplaceLineEndings("\n"),named);
         }
         return null;
     }
@@ -39,8 +50,11 @@ internal sealed partial class History
 {
     // 稀疏索引只存点回和它指向的消息编号。索引与正文分别加密，丢失时可从原记录重建。
     // Target=0 表示原文未同步，此时兼容文本依然是一条可见、可搜索的普通来信。
-    private sealed record TapEvent(long Id,long At,long Target,string Kind,bool Removed);
-    private sealed record TapIndex(long Through,List<TapEvent> Events);
+    private sealed record TapEvent(long Id,long At,long Target,string Kind,bool Removed,bool Named);
+    private sealed record TapIndex(long Through,List<TapEvent> Events,int Format);
+    private const int TapFormat=2;
+    private string TapSender=>_root.Dialogs?.Rows.FirstOrDefault(d=>d.Id==_thread)?.Label??"";
+    internal bool IsTapbackRow(long id)=>_hidden.Contains(id)&&_tapEvents.Any(e=>e.Id==id);
     private const string TapKey="tapbacks-v1";
     private List<TapEvent> _tapEvents=[];
     private long _lastTapAt,_indexedThrough;
@@ -58,7 +72,7 @@ internal sealed partial class History
         try
         {
             if(GetBytes(TapKey) is { } bytes &&
-                JsonSerializer.Deserialize<TapIndex>(bytes,Json) is {Through:>=0,Events:not null} cache &&
+                JsonSerializer.Deserialize<TapIndex>(bytes,Json) is {Format:TapFormat,Through:>=0,Events:not null} cache &&
                 cache.Through<=_lastRestored)
             {
                 _tapEvents=cache.Events;
@@ -95,6 +109,7 @@ internal sealed partial class History
             scan=interval;
         }
         var notices=new List<Entry>();
+        string sender=TapSender;
         long after=scan.After;
         long earliestMine=long.MaxValue;
         while(after<_lastRestored)
@@ -126,7 +141,7 @@ internal sealed partial class History
             }
             Warm(batch.ToArray(),default);
             foreach(var row in batch)
-                if(TapbackNotice.Parse(row.Read().Body)!=null)notices.Add(row.Read());
+                if(TapbackNotice.Parse(row.Read().Body,sender)!=null)notices.Add(row.Read());
         }
         lock(_guard)
         {
@@ -142,7 +157,7 @@ internal sealed partial class History
     private void SaveTapbacks()
     {
         if(!_indexDirty||_backfill!=null)return;
-        PutBytes(TapKey,JsonSerializer.SerializeToUtf8Bytes(new TapIndex(_indexedThrough,_tapEvents),Json));
+        PutBytes(TapKey,JsonSerializer.SerializeToUtf8Bytes(new TapIndex(_indexedThrough,_tapEvents,TapFormat),Json));
         _indexDirty=false;
     }
 
@@ -180,14 +195,15 @@ internal sealed partial class History
     {
         bool changed=foldsChanged;
         int existing=_tapEvents.Count;
+        string sender=TapSender;
         foreach(var row in added)
         {
             _indexedThrough=Math.Max(_indexedThrough,row.Id);
             _indexDirty=true;
             if(row.Mine){firstLate=Math.Min(firstLate,row.At);continue;}
-            if(TapbackNotice.Parse(row.Body) is not { } notice)continue;
+            if(TapbackNotice.Parse(row.Body,sender) is not { } notice)continue;
             var target=FindTarget(row,notice.Quote,recentOnly);
-            _tapEvents.Add(new(row.Id,row.At,target,notice.Kind,notice.Removed));
+            _tapEvents.Add(new(row.Id,row.At,target,notice.Kind,notice.Removed,notice.Named));
             _lastTapAt=Math.Max(_lastTapAt,row.At);
             changed|=target!=0;
         }
@@ -198,7 +214,7 @@ internal sealed partial class History
             {
                 var e=_tapEvents[i];
                 if(e.At<firstLate || ReadById(e.Id) is not { } raw ||
-                    TapbackNotice.Parse(raw.Body) is not { } notice)continue;
+                    TapbackNotice.Parse(raw.Body,sender) is not { } notice)continue;
                 long target=FindTarget(raw,notice.Quote,recentOnly);
                 if(recentOnly&&target==0)continue;
                 if(target==e.Target)continue;
@@ -214,8 +230,18 @@ internal sealed partial class History
     {
         var hidden=new HashSet<long>(_folded.Keys);
         var active=new Dictionary<long,Tapback>();
-        var events=_tapEvents.Where(e=>e.Target!=0&&!_folded.ContainsKey(e.Id))
-                    .OrderBy(e=>e.At).ThenBy(e=>e.Id).GroupBy(e=>(e.At,e.Target));
+        // 一次点回可能以两种写法在重连后再次送达，校时后的副本时间更早。
+        // 两条都隐藏，但只让先收到的事件参与计算，避免重复添加抵消同秒撤回。
+        var seen=new Dictionary<(long Target,string Kind,bool Removed,bool Named),long>();
+        var unique=new List<TapEvent>();
+        foreach(var e in _tapEvents.Where(e=>e.Target!=0&&!_folded.ContainsKey(e.Id)).OrderBy(e=>e.Id))
+        {
+            hidden.Add(e.Id);
+            if(seen.TryGetValue((e.Target,e.Kind,e.Removed,!e.Named),out long priorAt)&&priorAt-e.At is >=0 and <=5000)continue;
+            seen[(e.Target,e.Kind,e.Removed,e.Named)]=e.At;
+            unique.Add(e);
+        }
+        var events=unique.OrderBy(e=>e.At).ThenBy(e=>e.Id).GroupBy(e=>(e.At,e.Target));
         foreach(var group in events)
         {
             long target=group.Key.Target;
@@ -226,7 +252,6 @@ internal sealed partial class History
             if(prior!=null)balance[prior.Kind]=1;
             foreach(var e in group)
             {
-                hidden.Add(e.Id);
                 balance[e.Kind]=balance.GetValueOrDefault(e.Kind)+(e.Removed?-1:1);
                 if(!e.Removed||e.Kind==prior?.Kind)active.Remove(target);
             }

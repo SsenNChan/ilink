@@ -13,7 +13,8 @@ internal sealed partial class DeskWindow
     private Task _watchTask=Task.CompletedTask;
     private PhoneStatus _phone=new("connecting");
     private string _feedDevice="";
-    private readonly Dictionary<uint,string> _noticeGroups=[];
+    private sealed record NoticeToken(string Group);
+    private readonly Dictionary<uint,NoticeToken> _noticeGroups=[];
     private int _trayThread=-1;
     private int _queuedRoute=-1;
     private AppRule[]? _sentRules;
@@ -83,28 +84,53 @@ internal sealed partial class DeskWindow
         bool fresh=!_feed.Known(n.App);
         bool show=_feed.Accept(n,p,_connection.State.Ready);
         string app=n.App;
-        if(!_isolated&&fresh&&_feed.Known(app)&&!PhoneFeed.IsMessages(app))
+        if(!_isolated&&fresh&&(!show||p.Preview=="hidden")&&_feed.Known(app)&&!PhoneFeed.IsMessages(app))
             _=WarmIcons([app]);
         if(show&&!_isolated)
         {
-            string detail=string.Join("\n",new[]{n.Subtitle,n.Body}.Where(s=>!string.IsNullOrWhiteSpace(s)));
-            var (title,body)=Previews.Show(p.Preview,n.Name,n.Title,detail);
-            string group=DesktopAlerts.AppGroup(n.App);
-            _noticeGroups[n.Uid]=group;
-            var icon=p.Preview=="hidden"?null:AlertImages.Application(app);
-            var action=p.Preview=="full"?AlertAction.ForApp(n.App,body):null;
-            if(!_alerts.Show(title,body,"notifications",group,n.Uid.ToString("x8"),icon,action))Balloon(title,body,-2);
+            var token=new NoticeToken(DesktopAlerts.AppGroup(app));
+            _noticeGroups[n.Uid]=token;
+            _=ShowNotice(n,p.Preview,token);
         }
         if(!_phoneDebounce.IsEnabled)_phoneDebounce.Start();
     }
+    private async Task ShowNotice(MobileNotice n,string preview,NoticeToken token)
+    {
+        string? icon=null;
+        if(preview!="hidden")
+        {
+            icon=await Task.Run(async ()=>{
+                var file=AlertImages.Application(n.App);
+                if(file==null)
+                {
+                    var fetch=FetchNoticeIcon(n.App);
+                    try{file=await fetch.WaitAsync(TimeSpan.FromMilliseconds(800));}
+                    catch(TimeoutException){} // 下载继续供开始菜单和后续通知使用。
+                }
+                return AlertImages.ToastIcon(n.App,n.Name,file);
+            });
+        }
+        // 等图期间可能已经撤回、关闭转发、换设备或重新使用同一个 UID。
+        if(_exiting||!ReferenceEquals(_noticeGroups.GetValueOrDefault(n.Uid),token))return;
+        string detail=string.Join("\n",new[]{n.Subtitle,n.Body}.Where(s=>!string.IsNullOrWhiteSpace(s)));
+        var (title,body)=Previews.Show(preview,n.Name,n.Title,detail);
+        var action=preview=="full"?AlertAction.ForApp(n.App,body):null;
+        if(!_alerts.Show(title,body,"notifications",token.Group,n.Uid.ToString("x8"),icon,action))Balloon(title,body,-2);
+    }
+    private async Task<string?> FetchNoticeIcon(string app)
+    {
+        var file=await StoreIcons.Fetch(app);
+        if(file!=null)Ui(QueueCard);
+        return file;
+    }
     private void RemoveNotice(uint uid)
     {
-        if(_noticeGroups.Remove(uid,out var group))_alerts.Remove(group,uid.ToString("x8"));
+        if(_noticeGroups.Remove(uid,out var token))_alerts.Remove(token.Group,uid.ToString("x8"));
         _feed.Remove(uid);QueueCard();
     }
     private void ForgetGroup(string group)
     {
-        foreach(var uid in _noticeGroups.Where(x=>x.Value==group).Select(x=>x.Key).ToArray())_noticeGroups.Remove(uid);
+        foreach(var uid in _noticeGroups.Where(x=>x.Value.Group==group).Select(x=>x.Key).ToArray())_noticeGroups.Remove(uid);
     }
     private void PublishFeed()
     {
