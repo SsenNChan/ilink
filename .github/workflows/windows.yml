@@ -2,9 +2,14 @@ name: Windows installer
 
 on:
   push:
-    branches: ['**']
+    branches: [dev, main]
   pull_request:
-    branches: [main]
+    branches: [dev, main]
+
+# Finish a main release before the next build chooses its MSI version.
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -15,11 +20,16 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     outputs:
-      version: ${{ steps.package.outputs.version }}
+      version: ${{ steps.plan.outputs.version }}
+      changed: ${{ steps.plan.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check for changes since the last stable tag
+        id: plan
+        run: ./.github/scripts/release-plan.ps1 >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -44,21 +54,17 @@ jobs:
           dotnet run --project Checks/Checks.csproj -c Release --no-restore -- test
 
       - name: Publish and package Windows x64
-        id: package
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          # MSI compares only three version components. A rerun keeps the same version.
-          $base = [version]([xml](Get-Content App/PokeDesk.csproj -Raw)).Project.PropertyGroup.Version
-          $patch = $base.Build + [int]$env:GITHUB_RUN_NUMBER - 1
-          if ($patch -gt 65535) { throw 'MSI patch limit exceeded' }
-          $version = "$($base.Major).$($base.Minor).$patch"
+          $version = $env:VERSION
           dotnet publish App/PokeDesk.csproj -c Release -r win-x64 --no-self-contained -p:PublishReadyToRun=true -p:RestoreLockedMode=true "-p:Version=$version" -o publish
           ./Installer/build.ps1
           $actual = [version](Get-Item publish/iLink.exe).VersionInfo.FileVersion
           if ($actual.ToString(3) -ne $version) { throw "Unexpected version $actual" }
           $hash = (Get-FileHash publish/iLink-x64.msi -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  iLink-x64.msi" | Set-Content publish/SHA256.txt -Encoding ascii
-          "version=$version" >> $env:GITHUB_OUTPUT
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -71,7 +77,7 @@ jobs:
           retention-days: 7
 
   release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.changed == 'true'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -91,13 +97,9 @@ jobs:
           set -euo pipefail
           sha256sum --check SHA256.txt
           tag="v$VERSION"
-          options=()
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            tag="$tag-preview"
-            options+=(--prerelease --latest=false)
-          elif [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
-            # An older build finishing late must not replace the current download.
-            options+=(--latest=false)
+          if [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "A newer main build will publish the pending changes."
+            exit 0
           fi
           if published=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null); then
             [[ "$published" == "$GITHUB_SHA" ]] || { echo "Tag $tag belongs to another commit"; exit 1; }
@@ -105,7 +107,7 @@ jobs:
             exit 0
           fi
           gh release create "$tag" iLink-x64.msi SHA256.txt \
-            --target "$GITHUB_SHA" --title "iLink $tag" "${options[@]}" \
+            --target "$GITHUB_SHA" --title "iLink $tag" \
             --notes "Download **iLink-x64.msi** for Windows x64. Requires the .NET 8 Desktop Runtime and Microsoft Edge WebView2. The installer is unsigned. Verify it with **SHA256.txt**.
 
           [Setup instructions](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md#getting-started) | [Source commit](https://github.com/$GH_REPO/commit/$GITHUB_SHA)"

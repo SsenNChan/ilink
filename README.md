@@ -38,7 +38,9 @@ Run the offline tests with `dotnet run --project Checks/Checks.csproj -c Release
 
 ## Releases
 
-[GitHub Actions](https://github.com/SsenNChan/ilink/actions/workflows/windows.yml) builds the interface, runs the offline tests, and packages the app on Windows. Each successful push to `main` publishes an unsigned x64 MSI and its SHA-256 checksum. Pushes to other branches produce prereleases. Pull requests only run checks and build the installer.
+Push day-to-day changes to `dev`. [GitHub Actions](https://github.com/SsenNChan/ilink/actions/workflows/windows.yml) builds the interface, runs the offline tests, and packages the Windows installer. Development builds and pull requests produce temporary artifacts without creating tags or releases.
+
+Merge `dev` into `main` to publish an unsigned x64 MSI and its SHA-256 checksum. A successful build publishes only when the app, frontend, installer, or build configuration has changed since the last stable tag. Documentation, test, and workflow edits alone leave the latest release unchanged. The patch number advances from the last stable tag unless the project specifies a higher version.
 
 ## License
 
