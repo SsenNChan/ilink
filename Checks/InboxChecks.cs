@@ -380,7 +380,12 @@ internal static partial class Program
         {"columns":[{},{"items":[{}]},{},{"items":[{}]}],"selectAction":{"url":"ms-phone:compose"}}
         ]}]}]},{"height":"stretch"},{"items":[{"minHeight":"203px","items":[{},{"columns":[{},{"items":[{"type":"TextBlock"}]}]}]}]}]}],"companionActions":[{"url":"ms-phone:startup"},{"url":"ms-settings:personalization-start"}]}
         """);
-        bool busy=true;
+        const string host="PhoneExperienceHost",family=PhoneLink.Family;
+        verify(PhoneLink.Matches(host,family,1,1,"A","A")&&PhoneLink.Matches("YourPhoneAppProxyHost",family,2,2,"A","A"),"未识别手机连接的进程");
+        verify(!PhoneLink.Matches(host,"example",1,1,"A","A")&&!PhoneLink.Matches("CrossDeviceService",family,1,1,"A","A"),
+            "误识别其他应用或同名进程");
+        verify(!PhoneLink.Matches(host,family,1,2,"A","A")&&!PhoneLink.Matches(host,family,1,1,"A","B")&&
+            !PhoneLink.Matches(host,family,1,1,null,null),"影响了其他用户或会话");
         static byte[] Sample(System.Drawing.Color color)
         {
             using var img=new System.Drawing.Bitmap(40,40);
@@ -391,8 +396,9 @@ internal static partial class Program
         var face=Sample(System.Drawing.Color.Red);
         var app=Sample(System.Drawing.Color.Blue);
         var file=Path.Combine(dir,"sample.png");File.WriteAllBytes(file,app);
-        var panel=new StartPanel(path,backup,()=>busy,key=>key=="/avatar/7"?(face,"image/png"):null,
-            key=>key=="com.example.reader"?file:null);
+        using var changed=new ManualResetEventSlim();
+        using var panel=new StartPanel(path,backup,key=>key=="/avatar/7"?(face,"image/png"):null,
+            key=>key=="com.example.reader"?file:null,changed.Set);
         var test=new PanelModel("本地 iPhone",true,66,2,[new("测试联系人",1000,1,1,Photo:"")]);
         var model=test with{Recent=[new("测试联系人",1000,7,Photo:"/avatar/7"),new("阅读",900,App:"com.example.reader"),new("无头像",800,8,Photo:"")]};
         var template=JsonNode.Parse(data)!.AsObject();
@@ -430,22 +436,50 @@ internal static partial class Program
         verify(panel.Update(test)=="unavailable"&&!File.Exists(path),"不存在微软面板时创建了假卡片");
         File.WriteAllBytes(path,[0xef,0xbb,0xbf,..data]);
         var original=File.ReadAllBytes(path);
-        verify(panel.Update(test)=="busy"&&!File.Exists(backup),"手机连接运行时覆盖卡片");
-        busy=false;
         verify(panel.Update(test)=="ready"&&File.Exists(backup)&&!File.ReadAllBytes(backup).SequenceEqual(data),"备份失败");
+        verify(changed.Wait(2000),"没有收到面板文件变更");
         var live=JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
         verify(live["speak"]!.ToString()=="iLink"&&live.ToJsonString().Contains("ms-settings:personalization-start")&&!live.ToJsonString().Contains("ms-phone:"),"系统自带操作未能保留");
+        bool Locked()
+        {
+            try{using var fs=File.OpenHandle(path,FileMode.Open,FileAccess.Write,FileShare.ReadWrite|FileShare.Delete);return false;}
+            catch(IOException e) when((e.HResult&0xffff)==32){return true;}
+        }
+        verify(Locked(),"接管后仍允许外部写入");
+        string other=path+".replacement";
+        File.WriteAllBytes(other,data);
+        try{File.Move(other,path,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        verify(File.Exists(other)&&Locked(),"外部替换绕过了面板保护");
+        File.Delete(other);
+        var first=File.ReadAllBytes(path);
+        verify(panel.Update(test)=="ready"&&File.ReadAllBytes(path).SequenceEqual(first),"数据没有变化却反复写入卡片");
+        var next=test with{Unread=12,Battery=51};
+        verify(panel.Update(next)=="ready"&&Locked()&&!File.ReadAllBytes(path).SequenceEqual(first),"保护期间未能刷新卡片");
+        var updated=JsonNode.Parse(File.ReadAllBytes(path))!;
+        verify(updated["body"]![2]!["columns"]![3]!["items"]![0]!["items"]![0]!["selectAction"]!["title"]!.ToString()=="电量 51%"&&
+            Rows(updated,false)[0]!["selectAction"]!["title"]!.ToString()=="短信（12）","面板中的电量或未读数错误");
+        using(var reader=File.OpenRead(path))verify(panel.Update(test)=="retry","外部短暂占用时没有重试");
+        verify(panel.Update(test)=="ready"&&Locked(),"占用结束后没有重新保护卡片");
         verify(panel.Update(null)=="off"&&File.ReadAllBytes(path).SequenceEqual(original),"退出未按原始字节还原 Windows 卡片");
-        panel.Update(test);File.WriteAllBytes(path,data);
-        verify(panel.Update(test)=="replaced"&&File.ReadAllBytes(path).SequenceEqual(data),"覆盖了 Windows 刷新的卡片");
-        panel.Update(null);
+        verify(!Locked(),"关闭后没有释放面板");
         panel.Update(test);
+        using(var reader=File.OpenRead(path))verify(panel.Update(next)=="retry","更新争用未重试");
+        File.WriteAllBytes(path,data);
+        verify(panel.Update(test)=="ready"&&Locked()&&File.ReadAllText(path).Contains("iLink.local.v1"),"没有重新接管微软刷新的卡片");
+        verify(panel.Update(null)=="off"&&File.ReadAllBytes(path).SequenceEqual(data),"未还原最新的微软模板");
+        panel.Update(test);
+        using(var reader=File.OpenRead(path))verify(panel.Update(next)=="retry","标识更新前争用未重试");
         var external=JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
         external["speak"]="系统修改";
-        var changed=Encoding.UTF8.GetBytes(external.ToJsonString());
-        File.WriteAllBytes(path,changed);
-        verify(panel.Update(test)=="replaced"&&panel.Update(null)=="off"&&File.ReadAllBytes(path).SequenceEqual(changed),
-            "Windows 保留标识更新卡片后被覆盖");
+        File.WriteAllBytes(path,Encoding.UTF8.GetBytes(external.ToJsonString()));
+        verify(panel.Update(test)=="ready"&&JsonNode.Parse(File.ReadAllBytes(path))!["speak"]!.ToString()=="iLink"&&Locked(),
+            "保留标识的外部修改未被纠正");
+        using(var reader=File.OpenRead(path))verify(panel.Update(null)=="retry","还原冲突没有重试");
+        verify(panel.Update(null)=="off"&&File.ReadAllBytes(path).SequenceEqual(data),"还原重试丢失最新模板");
+        panel.Update(test);
+        using(var reader=File.OpenRead(path))verify(panel.Update(next)=="retry","退出保护前争用未重试");
+        File.WriteAllText(path,"{\"type\":\"unknown\"}");
+        verify(panel.Update(null)=="off"&&File.ReadAllText(path).Contains("unknown"),"退出覆盖了未识别的第三方内容");
         File.WriteAllText(path,"{}");
         verify(panel.Update(test)=="unavailable"&&File.ReadAllText(path)=="{}","覆盖了不认识的卡片");
         File.Delete(path);File.Delete(backup);

@@ -56,9 +56,11 @@ internal static partial class Program
             if(i==99)throw new Exception("重新创建页面后没有恢复内容或没有打开新建消息");
             await Task.Delay(35);
         }
+        // 故意让恢复前排队的可见性回执晚于“新建信息”到达。
+        await w.View.ExecuteScriptAsync($"window.chrome.webview.postMessage({{type:'chatVisible',value:true,route:0,thread:{book.ActiveId},rev:{w.Revision}}})");
         await Task.Delay(180);
         if(ReferenceEquals(live,w.View)||book.Active?.Unread!=1||sim.Seen.Count!=seen||sim.Sent!=0||w.Connection.Epoch!=epoch)
-            throw new Exception("重建窗口意外重连、发送或误读");
+            throw new Exception($"重建窗口异常，沿用旧页面 {ReferenceEquals(live,w.View)}，未读 {book.Active?.Unread}，回执 {seen}→{sim.Seen.Count}，发送 {sim.Sent}，连接 {epoch}→{w.Connection.Epoch}");
         await w.View.ExecuteScriptAsync("document.querySelector('#auxPanel .auxClose').click()");
         for(int i=0;i<100&&book.Active?.Unread!=0;i++)await Task.Delay(35);
         if(book.Active?.Unread!=0)throw new Exception("恢复后没有清除未读");

@@ -95,7 +95,7 @@ function Picker({id,label,options,value,placeholder,disabled,onChange}:PickerPro
   </Select>
 }
 
-function Option({id,label}:{id:'notify'|'forward'|'syncRead'|'startPanel'|'ctrlSend'|'autoStart'|'tray'|'reduceGlass'|'reduceMotion';label:string}){
+function Option({id,label}:{id:'notify'|'forward'|'syncRead'|'startPanel'|'exclusive'|'ctrlSend'|'autoStart'|'tray'|'reduceGlass'|'reduceMotion';label:string}){
   const {prefs}=useDesk('prefs')
   return <Toggle id={id} label={label} checked={prefs[id]} onChange={value=>setting(id,value)}/>
 }
@@ -146,8 +146,8 @@ function Notifications(){
   const [query,setQuery]=useState('')
   const apps=phone.apps.filter(a=>(a.name+' '+a.app).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const status=phone.status.code
-  const reason=panelState==='busy'?'手机连接已打开，暂由它更新开始菜单。':
-    panelState==='unavailable'?'这台电脑未提供可用的手机面板。':panelState==='replaced'?'Windows 已刷新手机面板，本次连接已停止更新。':''
+  const reason=panelState==='retry'?'正在重新接管手机面板。':
+    panelState==='unavailable'?'这台电脑未提供可用的手机面板。':''
   return <section id="notifications" aria-label="通知">
     <div className="settingGroup">
       <Option id="notify" label="新信息提醒"/>
@@ -215,6 +215,7 @@ function General(){
     <div className="settingGroup">
       <Option id="ctrlSend" label="用 Ctrl + Enter 发送"/>
       <Option id="syncRead" label="同步已读到 iPhone"/>
+      <Option id="exclusive" label="运行时关闭“手机连接”"/>
       <Option id="autoStart" label="开机时自动启动"/>
       <Option id="tray" label="关闭窗口时保留在托盘"/>
     </div>

@@ -91,6 +91,7 @@ internal sealed record Preferences
     public bool Forward { get; init; } = true;
     public bool SyncRead { get; init; } = true;
     public bool StartPanel { get; init; } = true;
+    public bool Exclusive { get; init; } = true;
     public string Preview { get; init; } = "full";
     public int Sidebar { get; init; } = 302;
     public bool SidebarHidden { get; init; }

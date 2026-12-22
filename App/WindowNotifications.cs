@@ -17,6 +17,7 @@ internal sealed partial class DeskWindow
     private readonly Dictionary<uint,NoticeToken> _noticeGroups=[];
     private int _trayThread=-1;
     private int _queuedRoute=-1;
+    private int _routeSequence;
     private string? _pendingFailure;
     private AppRule[]? _sentRules;
     private PhoneStatus? _sentPhone;
@@ -201,16 +202,15 @@ internal sealed partial class DeskWindow
             EnsureView();
             return;
         }
-        Reveal();
-        if(destination>=0)
+        object? target=destination switch
         {
-            if(_book.Get(destination)!=null&&!_handlingSend&&!_connection.Sending)
-            { Tell("route",destination); }
-        }
-        else if(destination==-6)Tell("route","messages");
-        else if(destination==-2)Tell("route","notifications");
-        else if(destination==-3)Tell("route","general");
-        else if(destination==-4)Tell("route","compose");
+            >=0 when _book.Get(destination)!=null&&!_handlingSend&&!_connection.Sending=>destination,
+            -6=>"messages",-2=>"notifications",-3=>"general",-4=>"compose",_=>null
+        };
+        // 恢复窗口时，旧页面的可见性消息可能比新页面先到。只接受本次跳转后的报告。
+        if(target!=null){_chatVisible=false;_routeSequence++;}
+        Reveal();
+        if(target!=null)Tell("route",new{target,sequence=_routeSequence});
     }
     internal void RequestRoute(int destination)=>Ui(()=>Route(destination));
     internal void DemoPhone(PhoneStatus status){if(_isolated){_phone=status;PublishFeed();}}

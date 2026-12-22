@@ -97,7 +97,7 @@ function Match({text,term}:{text:string;term:string}){
 }
 export function Sidebar(){
   const day=useCalendar()
-  const {threads,thread,rev,prefs,filter,globalTerm,hits,looking,hasMoreHits,sidebarOpen,overlay:dialog,section,confirm,search}=useDesk('threads','thread','rev','prefs','filter','globalTerm','hits','looking','hasMoreHits','sidebarOpen','overlay','section','confirm','search')
+  const {threads,thread,rev,route,prefs,filter,globalTerm,hits,looking,hasMoreHits,sidebarOpen,overlay:dialog,section,confirm,search}=useDesk('threads','thread','rev','route','prefs','filter','globalTerm','hits','looking','hasMoreHits','sidebarOpen','overlay','section','confirm','search')
   const [menu,setMenu]=useState(-1),[drag,setDrag]=useState(-1),[split,setSplit]=useState(0)
   const [width,setWidth]=useState(innerWidth)
   const searching=!!globalTerm.trim(),term=globalTerm.trim().toLocaleLowerCase()
@@ -134,13 +134,13 @@ export function Sidebar(){
     let frame=0
     function report(){
       cancelAnimationFrame(frame)
-      if(!open||document.hidden)post('chatVisible',false)
-      else frame=requestAnimationFrame(()=>post('chatVisible',!document.hidden,{thread,rev}))
+      if(!open||document.hidden)post('chatVisible',false,{thread,rev,route})
+      else frame=requestAnimationFrame(()=>post('chatVisible',!document.hidden,{thread,rev,route}))
     }
     report()
     document.addEventListener('visibilitychange',report)
     return ()=>{cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',report)}
-  },[thread,rev,dialog,section,confirm,search,cover])
+  },[thread,rev,route,dialog,section,confirm,search,cover])
   useLayoutEffect(()=>{if(list.current)list.current.scrollTop=0},[filter,globalTerm])
   useLayoutEffect(()=>{
     if(thread<0||hidden||searching)return

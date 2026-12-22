@@ -230,6 +230,7 @@ internal sealed partial class DeskWindow : Forms.NativeWindow
                    (_lastResume==0||Environment.TickCount64-_lastResume>2500))
                 {
                     _lastResume=Environment.TickCount64;
+                    _phoneLink?.Check();QueueCard();
                     _connection.Reconnect();TrackNotifications(true);
                 }
                 break;

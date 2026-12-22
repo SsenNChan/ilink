@@ -27,19 +27,13 @@ internal record RecentItem(string Label,long At,int Thread=-1,int Unread=0,strin
 internal record PanelModel(string Phone,bool Connected,int? Battery,int Unread,List<RecentItem> Recent);
 
 // 现有 Windows 面板由 Microsoft.YourPhone 注册。只借用它已生成的本地卡片，不更改注册、策略或应用程序文件。
-internal sealed class StartPanel(string path,string backup,Func<bool> busy,Func<string,(byte[] Bytes,string Mime)?>? readPhoto=null,Func<string,string?>? appIcon=null)
+internal sealed class StartPanel(string path,string backup,Func<string,(byte[] Bytes,string Mime)?>? readPhoto=null,
+    Func<string,string?>? appIcon=null,Action? changed=null) : IDisposable
 {
-    internal static StartPanel Desktop(Inbox book)=>new(
+    internal static StartPanel Desktop(Inbox book,Action changed)=>new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Packages","Microsoft.YourPhone_8wekyb3d8bbwe","LocalState","StartMenu","StartMenuCompanion.json"),
-        Storage.Current.Backup,()=>
-        {
-            var hosts=Process.GetProcessesByName("PhoneExperienceHost");
-            // Windows 会在蓝牙恢复时唤起无窗口的后台宿主。只有用户实际打开手机连接才主动让位。
-            // 后台宿主若自行重写卡片，Update 仍会依据原始字节检测并停止接管。
-            try{return hosts.Any(app=>app.MainWindowHandle!=IntPtr.Zero);}
-            finally{foreach(var app in hosts)app.Dispose();}
-        },book.PhotoFile);
+            "Packages",PhoneLink.Family,"LocalState","StartMenu","StartMenuCompanion.json"),
+        Storage.Current.Backup,book.PhotoFile,changed:changed);
     private const string Marker="iLink.local.v1";
     private static readonly byte[] Entropy=Encoding.UTF8.GetBytes(Marker);
     private static JsonObject Action(string label,string dest)=>new()
@@ -196,16 +190,70 @@ internal sealed class StartPanel(string path,string backup,Func<bool> busy,Func<
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException){return null;}
     }
-    private static void Atomic(string target,byte[] data)
+    private Microsoft.Win32.SafeHandles.SafeFileHandle? _guard;
+    private FileSystemWatcher? _watch;
+    private void Watch()
+    {
+        if(_watch!=null||changed==null)return;
+        FileSystemWatcher? watcher=null;
+        try
+        {
+            watcher=new FileSystemWatcher(Path.GetDirectoryName(path)!,Path.GetFileName(path))
+            {
+                NotifyFilter=NotifyFilters.FileName|NotifyFilters.LastWrite
+            };
+            void Wake(object sender,FileSystemEventArgs e)=>changed();
+            watcher.Changed+=Wake;watcher.Created+=Wake;watcher.Renamed+=Wake;watcher.Deleted+=Wake;
+            watcher.EnableRaisingEvents=true;
+            _watch=watcher;
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException)
+        {watcher?.Dispose();} // 目录变化期间仍有定时核对。
+    }
+    private void Unlock()
+    {
+        _guard?.Dispose();_guard=null;
+    }
+    public void Dispose()=>Release();
+    private void Release()
+    {
+        Unlock();
+        _watch?.Dispose();_watch=null;
+    }
+    // 仅持有自己刚写入并核对过的卡片。开始菜单仍可读，关闭开关或结束进程时自动解除写保护。
+    private string Protect()
+    {
+        if(_guard!=null)return "ready";
+        var handle=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        try
+        {
+            if(!File.ReadAllBytes(path).AsSpan().SequenceEqual(_lastCard))return "retry";
+            _guard=handle;
+            return "ready";
+        }
+        finally{if(_guard!=handle)handle.Dispose();}
+    }
+    private bool Atomic(string target,byte[] data,byte[]? expected=null)
     {
         var temp=target+"."+Guid.NewGuid().ToString("N")+".tmp";
-        try{File.WriteAllBytes(temp,data);File.Move(temp,target,true);}
+        try
+        {
+            File.WriteAllBytes(temp,data);
+            if(expected!=null)
+            {
+                if(!File.ReadAllBytes(target).AsSpan().SequenceEqual(expected))return false;
+                // 图片与临时文件准备完毕后才放开旧卡片，原子替换时没有半写入的 JSON。
+                Unlock();
+            }
+            try{File.Move(temp,target,true);}
+            catch(UnauthorizedAccessException) when(expected!=null){return false;}
+            return true;
+        }
         finally{if(File.Exists(temp))File.Delete(temp);}
     }
     private static bool Ours(JsonObject source)=>source["companionProperties"]?["tag"]?.GetValue<string>()==Marker;
     private static bool IsOriginal(JsonObject source)=>source["type"]?.GetValue<string>()=="AdaptiveCard"&&
         source["body"] is JsonArray&&source["companionProperties"]!=null&&source.ToJsonString().Contains("ms-phone:",StringComparison.OrdinalIgnoreCase);
-    private bool _owned,_yielded;
     private static JsonObject? Parse(byte[] data)
     {
         ReadOnlySpan<byte> bytes=data;
@@ -221,44 +269,56 @@ internal sealed class StartPanel(string path,string backup,Func<bool> busy,Func<
         {
             if(!File.Exists(path)||new FileInfo(path).Length is <=0 or >4194304)return "unavailable";
             if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return "unavailable";
+            if(model!=null)Watch();
             var current=File.ReadAllBytes(path);
-            bool unchanged=_owned&&_lastCard!=null&&current.AsSpan().SequenceEqual(_lastCard);
+            bool unchanged=_lastCard!=null&&current.AsSpan().SequenceEqual(_lastCard);
+            if(!unchanged)Unlock();
             var card=unchanged?null:Parse(current);
             if(!unchanged&&card==null)return "unavailable";
             bool ours=unchanged||Ours(card!);
-            if(_owned&&!unchanged)_yielded=true;
             if(model==null)
             {
-                if(ours&&!_yielded&&File.Exists(backup))
+                if(ours&&(_lastCard==null||unchanged)&&File.Exists(backup))
                 {
                     var prior=ProtectedData.Unprotect(File.ReadAllBytes(backup),Entropy,DataProtectionScope.CurrentUser);
                     if(Parse(prior) is not JsonObject saved||!IsOriginal(saved))return "unavailable";
-                    if(File.ReadAllBytes(path).AsSpan().SequenceEqual(current))Atomic(path,prior);
+                    if(!Atomic(path,prior,current))return "retry";
                 }
-                _template=null;_owned=false;_yielded=false;_written="";_lastCard=null;return "off";
+                return "off";
             }
-            // Windows 或用户重新启动手机连接后，让它保留自己的新卡片，避免来回抢占。
-            if(_yielded)return "replaced";
-            if(busy())return "busy";
             bool dark=SystemDark();
             var icons=model.Recent.Where(x=>x.App.Length!=0).Select(x=>File.Exists(AlertImages.IconPath(x.App)));
             string hash=Hash.Of(JsonSerializer.Serialize(new{model,dark,icons}));
-            if(ours&&_owned&&hash==_written)return "ready";
+            if(unchanged&&hash==_written)return Protect();
+            // 收到新版微软模板后先验证布局，成功后再更新备份。内容相同也要重新接管被替换的卡片。
+            JsonObject? template;
             if(!ours)
             {
                 if(!IsOriginal(card!))return "unavailable";
-                _template=card;
-                Atomic(backup,ProtectedData.Protect(current,Entropy,DataProtectionScope.CurrentUser));
+                template=card;
             }
-            else if(!File.Exists(backup))return "unavailable";
-            _template??=Parse(ProtectedData.Unprotect(File.ReadAllBytes(backup),Entropy,DataProtectionScope.CurrentUser));
-            if(_template==null||!IsOriginal(_template))return "unavailable";
-            var data=JsonSerializer.SerializeToUtf8Bytes(Build(model,_template,dark));
-            if(busy()||!File.ReadAllBytes(path).AsSpan().SequenceEqual(current))return "busy";
-            Atomic(path,data);_lastCard=data;_written=hash;_owned=true;
-            return "ready";
+            else
+            {
+                if(!File.Exists(backup))return "unavailable";
+                template=_template??Parse(ProtectedData.Unprotect(File.ReadAllBytes(backup),Entropy,DataProtectionScope.CurrentUser));
+                if(template==null||!IsOriginal(template))return "unavailable";
+            }
+            var data=JsonSerializer.SerializeToUtf8Bytes(Build(model,template!,dark));
+            if(!ours)Atomic(backup,ProtectedData.Protect(current,Entropy,DataProtectionScope.CurrentUser));
+            if(!Atomic(path,data,current))return "retry";
+            _template=template;_lastCard=data;_written=hash;
+            return Protect();
         }
+        catch(IOException e) when((e.HResult&0xffff) is 32 or 33){return "retry";}
         catch(Exception){return "unavailable";}
+        finally
+        {
+            if(model==null)
+            {
+                Release();
+                _template=null;_written="";_lastCard=null;
+            }
+        }
     }
 }
 
@@ -274,11 +334,11 @@ internal sealed partial class DeskWindow
         if(_isolated||_exiting||_feed==null||_session==null)return;
         if(_panel==null)
         {
-            _panel=StartPanel.Desktop(_book);
+            _panel=StartPanel.Desktop(_book,()=>Ui(QueueCard));
             _cardTimer.Tick+=(_,_)=>{_cardTimer.Stop();WriteCard();};
-            _cardCheck.Tick+=(_,_)=>{if(_settings.Value.StartPanel)QueueCard();};
-            _cardCheck.Start();
+            _cardCheck.Tick+=(_,_)=>{_cardCheck.Stop();QueueCard();};
         }
+        if(!_settings.Value.StartPanel&&_panelState=="off"&&_cardWork.IsCompleted)return;
         if(!_cardTimer.IsEnabled)_cardTimer.Start();
     }
     private void WriteCard()
@@ -288,15 +348,23 @@ internal sealed partial class DeskWindow
         var p=_settings.Value;
         var model=p.StartPanel?new PanelModel(_phone.Name,_phone.Code=="ready"||_connection.State.Ready,_phone.Battery,_badge,
             RecentItem.Merge(_book.Rows(),_feed,p,_book.PhotoSource)):null;
-        // 不把卡片解析、进程查询、GDI 和磁盘写入放在输入线程。前一次完成之后才写下一次。
+        // 卡片解析、GDI 和磁盘写入放在后台串行完成。
         var panel=_panel;
         _cardWork=Task.Run(()=>panel.Update(model));
         _=ObserveCard(_cardWork);
     }
+    private int _cardRetry;
     private async Task ObserveCard(Task<string> task)
     {
         string state=await task;
         if(_exiting||task!=_cardWork)return;
+        _cardCheck.Stop();
+        _cardRetry=state=="retry"?Math.Min(6,_cardRetry+1):0;
+        if(_settings.Value.StartPanel||_cardRetry>0)
+        {
+            _cardCheck.Interval=TimeSpan.FromSeconds(_cardRetry==0?30:Math.Min(30,1<<(_cardRetry-1)));
+            _cardCheck.Start();
+        }
         if(_panelState!=state){_panelState=state;Tell("panelState",state);}
     }
     private async Task StopCard()
@@ -305,6 +373,13 @@ internal sealed partial class DeskWindow
         var panel=_panel;
         if(panel==null)return;
         await _cardWork.ConfigureAwait(false);
-        await Task.Run(()=>panel.Update(null)).ConfigureAwait(false);
+        await Task.Run(async ()=>{
+            using(panel)
+                for(int i=0;i<4;i++)
+                {
+                    if(panel.Update(null)!="retry"||i==3)break;
+                    await Task.Delay(100*(1<<i)).ConfigureAwait(false);
+                }
+        }).ConfigureAwait(false);
     }
 }

@@ -49,7 +49,7 @@ internal sealed partial class DeskWindow
             _=ApplyMotion(reduced);
         }
         Tell("settings",new {
-            p.Transport,p.Theme,p.CtrlSend,p.Notify,p.Pin,p.Tray,p.AutoStart,p.Font,p.Acknowledged,p.ReduceMotion,p.ReduceGlass,p.Sidebar,p.SidebarHidden,p.Forward,p.Preview,p.SyncRead,p.StartPanel,
+            p.Transport,p.Theme,p.CtrlSend,p.Notify,p.Pin,p.Tray,p.AutoStart,p.Font,p.Acknowledged,p.ReduceMotion,p.ReduceGlass,p.Sidebar,p.SidebarHidden,p.Forward,p.Preview,p.SyncRead,p.StartPanel,p.Exclusive,
             wallpaper=_wallpaper,
             chatMinimum=Preferences.ChatMinimum,railWidth=Preferences.RailWidth,
             systemMotion=SystemParameters.ClientAreaAnimation, highContrast=SystemParameters.HighContrast,
@@ -177,6 +177,7 @@ internal sealed partial class DeskWindow
             {
                 case "init":
                     initializing=true;
+                    _routeSequence=0;
                     _ready=true;_publishedRows=null;
                     _sentPhone=null;_sentRules=null;
                     _shown=_book.ActiveId;
@@ -273,7 +274,7 @@ internal sealed partial class DeskWindow
                 case "select": OpenThread(Num(data),Math.Max(0,Num(data,"message")),Math.Max(0,Num(data,"anchor")));break;
                 case "action": ThreadAction(Num(data),Str(data,"action"),Num(data,"before"));break;
                 case "chatVisible":
-                    if(Num(data,"rev")!=_revision||Num(data,"thread")!=_shown)break;
+                    if(_queuedRoute!=-1||Num(data,"route")!=_routeSequence||Num(data,"rev")!=_revision||Num(data,"thread")!=_shown)break;
                     _chatVisible=On(data);
                     if(_chatVisible)ReadOpenConversation(_shown);
                     break;
@@ -350,6 +351,7 @@ internal sealed partial class DeskWindow
             "forward"=>p with{Forward=value},
             "syncRead"=>p with{SyncRead=value},
             "startPanel"=>p with{StartPanel=value},
+            "exclusive"=>p with{Exclusive=value},
             "preview" when str is "full" or "hidden" or "sender"=>p with{Preview=str},
             "sidebarHidden"=>p with{SidebarHidden=value},
             "sidebar" when Num(data) is >=96 and <=460=>p with{Sidebar=Num(data)},
@@ -381,6 +383,7 @@ internal sealed partial class DeskWindow
             }
             PublishFeed();
         }
+        if(old.Exclusive!=next.Exclusive)_=SetExclusive(next.Exclusive);
         if(old.StartPanel!=next.StartPanel)QueueCard();
         if(!old.SyncRead&&next.SyncRead)ReadOpenConversation(_shown);
         if (key=="theme") UpdateFrame();

@@ -617,7 +617,7 @@ internal static partial class Program
                 await Wait("$('general')");
                 await Capture("general");
                 await AssertJs("Math.abs(sheetH-box('#panel').height)<1 && sameInsets('#sections','#general .settingGroup','#quit')");
-                await AssertJs("!$('hotkey') && !one('#general small:not(.battery),#general .note') && all('#general .option').length===4");
+                await AssertJs("!$('hotkey') && !one('#general small:not(.battery),#general .note') && $('exclusive') && all('#general .option').length===5");
                 await Js("$('dismiss').click()");
                 await Wait("!$('panel')");
                 await CheckTint(view,Js,true);

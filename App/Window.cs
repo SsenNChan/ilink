@@ -54,6 +54,7 @@ internal sealed partial class DeskWindow
         ConfigureFrame();
         _connection.StateChanged+=()=>Ui(PublishState);
         _connection.Readable+=id=>Ui(()=>ReadOpenConversation(id));
+        _=SetExclusive(_settings.Value.Exclusive);
         PrepareNotifications();
         _contactTimer.Tick+=(_,_)=>RefreshContactIfDue();
         _selectionTimer.Tick+=(_,_)=>{_selectionTimer.Stop();_selectionWrite=SaveSelection();};
@@ -195,6 +196,7 @@ internal sealed partial class DeskWindow
         if (_exiting) return;
         if (_handlingSend||_session?.Connection.Sending==true) { Tell("notice","正在提交消息，请稍后退出。"); return; }
         _exiting=true;
+        var stopExclusive=SetExclusive(false);
         bool saveSelection=_selectionTimer.IsEnabled;
         _selectionTimer.Stop();
         _hideDelay?.Cancel();
@@ -214,7 +216,7 @@ internal sealed partial class DeskWindow
             await _selectionWrite;
             if(saveSelection)await SaveSelection();
             if(_session!=null)await _connection.DisposeAsync();
-            await restoreCard;
+            await Task.WhenAll(restoreCard,stopExclusive);
             try{await _watchTask.WaitAsync(TimeSpan.FromSeconds(2));}catch{}
         }
         finally
