@@ -15,12 +15,17 @@ internal sealed partial class DeskWindow
     private readonly System.Windows.Threading.DispatcherTimer _selectionTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
     private Task _selectionWrite=Task.CompletedTask;
     private readonly Dictionary<int,Dialog> _summaries=[];
-    private object Summary(Dialog d)=>new{d.Id,d.Number,d.Name,d.At,d.Preview,d.Mine,d.Pinned,d.Muted,
-        d.Unread,d.HasDraft,draftLine=_book.DraftLine(d),photo=_book.PhotoSource(d),d.LastId};
+    private object Summary(Dialog d)
+    {
+        var address=d.Link==null?d:_book.ReplyAddress(d.Id)??d;
+        return new{d.Id,address.Number,d.Name,d.At,d.Preview,d.Mine,d.Pinned,d.Muted,
+            d.Unread,d.HasDraft,draftLine=_book.DraftLine(d),photo=_book.PhotoSource(d),d.LastId,
+            endpoints=_book.Endpoints(d.Id),replyId=address.Id,followIncoming=!address.FixedReply};
+    }
     private void PublishInbox()
     {
         if(_exiting||_session==null)return;
-        var rows=_book.Rows();
+        var rows=_book.VisibleRows();
         if(_ready&&ReferenceEquals(rows,_publishedRows))return;
         _badge=rows.Where(d=>!d.Muted).Sum(d=>d.Unread);
         UpdateTray();
@@ -42,6 +47,11 @@ internal sealed partial class DeskWindow
             else if(delta.Count!=0||!ordered)
             {
                 int[]? order=ordered?null:rows.Select(x=>x.Id).ToArray();
+                if(order!=null&&_summaries.Count>rows.Length)
+                {
+                    var retained=order.ToHashSet();
+                    foreach(var id in _summaries.Keys.Where(id=>!retained.Contains(id)).ToArray())_summaries.Remove(id);
+                }
                 Tell("inboxPatch",new{rows=delta,order});
             }
             _publishedRows=rows;
@@ -65,9 +75,10 @@ internal sealed partial class DeskWindow
         var rows=d==null?Array.Empty<Entry>():message>0?null:_history.GetPage("",History.PageSize,_through,out total,out newer);
         _liveRows=_through==0?rows:null;
         PublishInbox();
-        Tell("thread",new{id=_shown,revision=_revision,anchor,draft=_draft,number=d==null?"":Address.Display(d.Number),
+        var address=_book.ReplyAddress(_shown);
+        Tell("thread",new{id=_shown,revision=_revision,anchor,draft=_draft,number=address==null?"":Address.Display(address.Number),
             name=d?.Name??"",photo=_book.PhotoSource(d),
-            canSend=d!=null&&Address.Phone(d.Number)!=null,
+            canSend=address!=null&&Address.Recipient(address.Number)!=null,
             page=rows==null?null:new{rows,total,query="",focus=0,newer}});
         if(rows==null)PublishMessages();
         RefreshContactIfDue();
@@ -89,10 +100,14 @@ internal sealed partial class DeskWindow
     private void CreateThread(string number)
     {
         if(_handlingSend||_connection.Sending)return;
-        if(Address.Phone(number) is not { } address){Tell("notice","请输入一个有效的手机号码。");return;}
-        var entry=_directory?.FirstOrDefault(d=>Address.Key(d.Number)==Address.Key(address));
+        if(Address.Recipient(number) is not { } address){Tell("notice","请输入有效的电话号码或信息地址。");return;}
+        string key=Address.Key(address);
+        var entry=_directory?.FirstOrDefault(d=>Address.Key(d.Number)==key&&
+            (_addressBook==null||_addressBook.Find(d.Number).Card==d.Card));
         var row=_book.Ensure(address,entry?.Name??"");
         if(entry is {Photo.Length:>0})_book.SetContact(row.Id,row.Device,new(entry.Name,entry.Photo));
+        // 新建信息时指定的完整地址是手动选择，不应被此前另一地址的来信改投。
+        if(row.Link.HasValue)_book.SetReplyAddress(row.Id,row.Id);
         OpenThread(row.Id);
     }
     private async Task SearchInbox(string value,string filter,int size,int ticket)
@@ -139,15 +154,16 @@ internal sealed partial class DeskWindow
         try
         {
             await _connection.Seen(id,visible,epoch);
-            if(!_exiting&&_book.Get(id)?.Unread==0)_alerts.Remove("m-"+id);
+            if(!_exiting)foreach(int member in _book.Members(id))
+                if(_book.Get(member)?.Unread==0)_alerts.Remove("m-"+member);
         }
         catch(Exception){ /* 未确认不会删除或自动重发消息。 */ }
     }
-    private bool InConversation(int thread)=>thread>=0&&thread==_shown&&_chatVisible&&IsVisible&&WindowState!=WindowState.Minimized;
+    private bool InConversation(int thread)=>_book.Related(thread,_shown)&&_chatVisible&&IsVisible&&WindowState!=WindowState.Minimized;
     private void ReadOpenConversation(int thread)
     {
         // 手动标为未读的会话在下一次选中时由 Inbox.Select 解除标记。
-        if(!InConversation(thread)||_book.ActiveId!=thread||_book.Get(thread) is not {ManualUnread:false})return;
+        if(!InConversation(thread)||_book.ActiveId!=_shown||_book.Members(thread).Any(i=>_book.Get(i)?.ManualUnread!=false))return;
         _=Acknowledge(thread,null,_connection.Epoch);
     }
 }

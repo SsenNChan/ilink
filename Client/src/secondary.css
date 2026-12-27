@@ -25,6 +25,11 @@
 .peopleList .picked{background:var(--selected)}
 .peopleList .picked :is(b,small){color:white}
 .threadDetails{text-align:center}
+#auxPanel.detailsPanel:has(.endpointChoices){height:min(660px,calc(100dvh - 32px))}
+.threadDetails .endpointChoices>button>span{min-width:0;overflow-wrap:anywhere}
+.threadDetails .endpointChoices>button small{color:var(--secondary);flex-shrink:0}
+.threadDetails .endpointChoices>button[aria-pressed=true] :is(span,.symbol){color:var(--link)}
+.threadDetails .settingGroup.endpointChoices{margin-bottom:14px}
 .threadDetails>.portrait{width:88px;font-size:37px;margin:7px auto 11px}
 .threadDetails>strong{display:block;line-height:1.25;font-weight:650;font-size:22px;color:var(--title);overflow-wrap:anywhere}
 .threadDetails .copyAddress{font-size:14px;line-height:22px;color:var(--secondary);margin:4px auto 20px;overflow-wrap:anywhere}
@@ -33,6 +38,7 @@
 .threadDetails .settingGroup>*+*,.appRule+.appRule,.option+.pickerRow{border-top:1px solid var(--separator)}
 .threadDetails .settingGroup .symbol{width:18px;height:18px;color:var(--link)}
 .threadDetails .settingGroup>button>.symbol:last-child{margin-left:auto;width:16px;height:16px;color:var(--tertiary)}
+.threadDetails .endpointChoices>button[aria-pressed=true]>.symbol:last-child{color:var(--link)}
 #panel .routeRow:first-child::before{content:none}
 #panel .routeRow>span{align-items:baseline}
 #panel .routeRow .symbol{align-self:center}

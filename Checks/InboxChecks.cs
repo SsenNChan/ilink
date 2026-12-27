@@ -39,6 +39,7 @@ internal static partial class Program
         verify(MapText.Filter(Encoding.UTF8.GetBytes(xml),true).Single().Mine,"MAP 发件箱路由");
         try{MapText.Extract(MapText.Compose("你好",a),b,true);throw new Exception("收件人校验失效");}catch(InvalidDataException){}
         await CheckBodyQueue(verify);
+        await CheckAddresses(directory,verify);
         var directoryRows=PhoneBook.ParseDirectory(Encoding.UTF8.GetBytes("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:林夏\r\nTEL;CELL:13800000001\r\nTEL;WORK:10086\r\nEND:VCARD\r\nBEGIN:VCARD\r\nFN:云\r\nTEL:00112233\r\nEND:VCARD\r\n"));
         verify(directoryRows.Count==3&&directoryRows[1].Number==b&&directoryRows[2].Name=="云","通讯录多号码解析");
         using(var old=new History(Path.Combine(directory,"legacy-contact.db")))

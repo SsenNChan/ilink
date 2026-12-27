@@ -4,8 +4,8 @@ import { toast } from '@/components/liquid-glass/glass-toast'
 
 type WebView = {
   postMessage(data:unknown):void
-  addEventListener(event:'message', handler:(event:MessageEvent)=>void):void
 }
+declare global {interface Window {attachInbox(receive:(event:MessageEvent)=>void):void}}
 const bridge=(window as unknown as {chrome:{webview:WebView}}).chrome.webview
 export const post=(type:string,value?:unknown,extra={})=>bridge.postMessage({type,value,thread:view.thread,rev:view.rev,...extra})
 export const setting=(key:string,value:unknown)=>post('prefs',value,{key})
@@ -19,7 +19,8 @@ export type Device={key:string;name:string;selected:boolean}
 export type Contact={name:string;photo:string}
 export type Link={code:string;title:string;detail:string;ready:boolean;via:string;canOpen:boolean}
 export type Section='general'|'notifications'|'appearance'
-export type Thread=Contact&{id:number;number:string;at:number;preview:string;mine:boolean;pinned:number;muted:boolean;unread:number;hasDraft:boolean;draftLine:string;lastId:number}
+export type Endpoint={id:number;number:string;hasDraft:boolean}
+export type Thread=Contact&{id:number;number:string;at:number;preview:string;mine:boolean;pinned:number;muted:boolean;unread:number;hasDraft:boolean;draftLine:string;lastId:number;endpoints?:Endpoint[]|null;replyId:number;followIncoming:boolean}
 export type PhoneApp={app:string;name:string;enabled:boolean}
 export type Phone={status:{code:string;name:string;battery:number|null};apps:PhoneApp[]}
 export type GlobalHit={thread:number;id:number;at:number;body:string}
@@ -353,7 +354,7 @@ export function start(){
   // 与宿主的最新一页同步。输入搜索词时界面可以暂时忽略新消息，下一次增量仍要基于最新数据。
   let liveRows:Entry[]=[]
   const initial=new Promise<Position>(resolve=>{initialized=resolve})
-  bridge.addEventListener('message',e=>{
+  window.attachInbox(e=>{
     const {type,value}=e.data
     switch(type){
       case 'startup':
@@ -476,6 +477,5 @@ export function start(){
   document.addEventListener('visibilitychange',()=>{if(document.hidden)save()})
   document.addEventListener('dragover',e=>e.preventDefault())
   document.addEventListener('drop',e=>e.preventDefault())
-  post('init')
   return initial
 }

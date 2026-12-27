@@ -223,6 +223,12 @@ function General(){
       material="tinted" pull={false} onClick={()=>windowAction('quit')}>退出 iLink</GlassButton>
   </section>
 }
+function ConfirmationAddress(){
+  const {thread,threads,contact}=useDesk('thread','threads','contact')
+  const row=threads.find(t=>t.id===thread)
+  return <p id="confirmNumber">{contact.name&&contact.name+'　'}{row?.endpoints?row.number:contact.number}</p>
+}
+
 export function Panels(){
   const {section,confirm,prefs,contact}=useDesk('section','confirm','prefs','contact')
   const [last,setLast]=useState<Section>('general')
@@ -259,7 +265,7 @@ export function Panels(){
       <GlassDialogContent id="confirm" dim={.22} tint={opaque(prefs)?1:undefined}>
         <div className="recipient"><Portrait card={contact}/>
           <div><GlassDialogTitle id="confirmTitle">通过 iPhone 发送？</GlassDialogTitle>
-          <p id="confirmNumber">{contact.name&&contact.name+'　'}{contact.number}</p></div>
+          <ConfirmationAddress/></div>
         </div>
         <GlassDialogDescription id="confirmText">iPhone 会自动选择发送线路。如果 iMessage 不可用，可能回退到国际短信并产生费用。</GlassDialogDescription>
         <GlassDialogFooter>

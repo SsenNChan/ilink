@@ -23,6 +23,7 @@ internal sealed partial class History : IDisposable
     private readonly Dictionary<(string Source,string Identity),long> _seen = [];
     private SqliteCommand? _observation;
     private HashSet<long>? _previousBluetooth;
+    private string[]? _previousOrder;
     private readonly HashSet<(long,string)> _sources = [];
     private long _lastRestored;
     // 已载入的时间线始终是完整记录的一段后缀。前面的记录留在 SQLite 中，按需向前取。
@@ -156,6 +157,7 @@ internal sealed partial class History : IDisposable
                     CREATE TABLE IF NOT EXISTS observed(k TEXT PRIMARY KEY, id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, source TEXT NOT NULL);
                     CREATE INDEX IF NOT EXISTS by_time ON messages(at,id);
                     CREATE INDEX IF NOT EXISTS by_observation ON observed(id,source);
+                    CREATE INDEX IF NOT EXISTS pending_sends ON messages(id) WHERE state='sending';
                     UPDATE messages SET state='unknown' WHERE state='sending';
                     """;
                 setup.ExecuteNonQuery();
@@ -183,13 +185,15 @@ internal sealed partial class History : IDisposable
 
     private void Load(bool deferOldTapbacks)
     {
+            _lastIncoming=null;
             using(var q = _db.CreateCommand())
             {
-                q.CommandText="SELECT COUNT(*) FROM messages WHERE thread=$thread";
+                q.CommandText="SELECT COUNT(*),COALESCE(MAX(id),0) FROM messages WHERE thread=$thread";
                 q.Parameters.AddWithValue("$thread",_thread);
-                _earlier=Convert.ToInt32(q.ExecuteScalar());
-                q.CommandText="SELECT COALESCE(MAX(id),0) FROM messages WHERE thread=$thread";
-                _lastRestored=Convert.ToInt64(q.ExecuteScalar());
+                using var reader=q.ExecuteReader();
+                reader.Read();
+                _earlier=reader.GetInt32(0);
+                _lastRestored=reader.GetInt64(1);
             }
             LoadEarlier(PageSize);
             try
@@ -412,12 +416,13 @@ internal sealed partial class History : IDisposable
             return 0;
         }
     }
-    private Stored[] Slice(long through,int limit,out int total,out int newer)
+    private Stored[] Slice(long through,int limit,out int total,out int newer,Stored? boundary=null)
     {
-        CoverId(through);
+        if(boundary==null)CoverId(through);else CoverFrom(boundary.At);
+        int PageEnd()=>boundary==null?End(through):After(boundary);
         while(_earlier>0)
         {
-            int loadedEnd=End(through);
+            int loadedEnd=PageEnd();
             if(loadedEnd>=(long)limit+_hidden.Count)break;
             long needed=(long)limit-loadedEnd;
             foreach(long id in _hidden)if(_byId.ContainsKey(id)&&End(id)<=loadedEnd)needed++;
@@ -425,7 +430,7 @@ internal sealed partial class History : IDisposable
             LoadEarlier((int)Math.Min(_earlier,Math.Max(256,needed)));
         }
         total=_earlier+_items.Count-_hidden.Count;
-        int end=End(through);
+        int end=PageEnd();
         newer=_items.Count-end;
         if(newer>0)
             foreach(long id in _hidden)if(_byId.ContainsKey(id)&&End(id)>end)newer--;
@@ -580,17 +585,20 @@ internal sealed partial class History : IDisposable
         long id = (long)q.ExecuteScalar()!;
         return new Entry(id,at,mine,body,state,source);
     }
-    public Entry BeginSend(string text,string source,bool keepDraft=false)
+    public Entry BeginSend(string text,string source)=>BeginSend(text,source,this);
+    internal Entry BeginSend(string text,string source,History? draftOwner)
     {
         lock(_guard)
         {
+            // 自动跟随可能将当前编辑器的文字发往另一个地址。只清除这份草稿，与插入发送记录一起提交。
+            if(draftOwner!=null&&draftOwner._root!=_root)throw new InvalidOperationException("草稿不属于当前消息库。");
             long now=DateTimeOffset.Now.ToUnixTimeMilliseconds();
             CoverFrom(now);
             using var tx=_db.BeginTransaction();
             var entry = Insert(now,true,text,"sending",source,tx);
-            if(!keepDraft)PutBytes("draft",Array.Empty<byte>(),tx);
+            draftOwner?.PutBytes("draft",Array.Empty<byte>(),tx);
             tx.Commit();
-            if(!keepDraft)_draftText="";
+            if(draftOwner!=null)draftOwner._draftText="";
             var row=new Stored(entry);
             _byId.Add(row.Id,row);
             _indexedThrough=Math.Max(_indexedThrough,row.Id);
@@ -710,7 +718,17 @@ internal sealed partial class History : IDisposable
             return id;
         }
     }
-    private string Token(Observed row)=>Convert.ToHexString(HMACSHA256.HashData(_key,Encoding.UTF8.GetBytes($"{row.Source}:{row.Identity}")));
+    private string Token(Observed row)
+    {
+        int size=Encoding.UTF8.GetByteCount(row.Source)+1+Encoding.UTF8.GetByteCount(row.Identity);
+        Span<byte> input=size<=512?stackalloc byte[size]:new byte[size];
+        int at=Encoding.UTF8.GetBytes(row.Source,input);
+        input[at++]=(byte)':';
+        Encoding.UTF8.GetBytes(row.Identity,input[at..]);
+        Span<byte> digest=stackalloc byte[SHA256.HashSizeInBytes];
+        HMACSHA256.HashData(_key,input,digest);
+        return Convert.ToHexString(digest);
+    }
     public List<Entry> Import(IEnumerable<Observed> rows) => Import(rows,out _);
     // iPhone 每次只返回近期的一小批。通过主键查询本轮出现的标识，后续轮询直接命中内存。
     // 不在启动时为每一条历史观测分配十六进制字符串与哈希表项。
@@ -748,12 +766,26 @@ internal sealed partial class History : IDisposable
     {
         lock(_guard)
         {
+            // 只比较已核对的蓝牙标识序列，不缓存正文，也不假定调用方的数组不可变。
+            if(rows is IReadOnlyList<Observed> known&&_previousBluetooth!=null&&
+                _previousOrder is { } order&&known.Count==order.Length)
+            {
+                int i=0;
+                for(;i<order.Length;i++)
+                {
+                    var row=known[i];
+                    if(row.Mine||row.Source!="bt"||row.Identity!=order[i]||string.IsNullOrWhiteSpace(row.Body)||row.Body.Length>300000)break;
+                }
+                if(i==order.Length){viewChanged=false;return [];}
+            }
+            _previousOrder=null;
             var adds=new List<Entry>();
             var associations=new List<(Observed Row,long Id)>();
             var tokens=new HashSet<string>();
             var bluetooth=new HashSet<long>();
             var reservations=new HashSet<(long,string)>();
             SqliteTransaction? tx=null;
+            bool batchLookup=_lastRestored!=0&&rows is IReadOnlyCollection<Observed>{Count:>=16};
             try
             {
                 foreach (var row in rows)
@@ -764,6 +796,8 @@ internal sealed partial class History : IDisposable
                     {
                         token=Token(row);
                         if(!tokens.Add(token))continue;
+                        // 首次核对长清单只建立一次 SQLite 读快照，缺少记录时原地升级为写事务。
+                        if(batchLookup)tx??=_db.BeginTransaction(deferred:true);
                         existing=Lookup(row,token,tx);
                     }
                     if (existing!=0)
@@ -817,6 +851,7 @@ internal sealed partial class History : IDisposable
             bool ordered=true;
             foreach(var added in adds)
             {
+                if(!added.Mine)_lastIncoming=null;
                 if(_items.Count>0&&added.At<_items[^1].At)ordered=false;
                 var row=new Stored(added);
                 _items.Add(row);
@@ -827,6 +862,12 @@ internal sealed partial class History : IDisposable
             bool same=adds.Count==0&&_previousBluetooth!=null&&_previousBluetooth.SetEquals(bluetooth);
             viewChanged=!same&&ReconcileBluetooth(bluetooth);
             if(!same)_previousBluetooth=bluetooth.Count==0?null:bluetooth;
+            if(rows is IReadOnlyList<Observed> sequence&&sequence.Count>=16&&sequence.Count==bluetooth.Count)
+            {
+                var ids=new string[sequence.Count];
+                for(int i=0;i<ids.Length;i++)ids[i]=sequence[i].Identity;
+                _previousOrder=ids;
+            }
             if(adds.Count>0||viewChanged)viewChanged|=UpdateTapbacks(adds,viewChanged);
             if(_hidden.Count>0)adds.RemoveAll(x=>_hidden.Contains(x.Id));
             return adds;

@@ -70,6 +70,8 @@ internal sealed class Conversation(History history,Settings settings,Func<ITrans
     public event Action<MessageAlert>? Changed;
     internal readonly Inbox Book=inbox??new Inbox(history,settings.Value.BoundDevice);
     private readonly Dictionary<int,Dictionary<long,List<Observed>>> _handles=[];
+    // 本机消息主键在所有地址间唯一。只记录本轮已经回写的条目，复用原始清单而不修改它。
+    private readonly HashSet<long> _processedReads=[];
     internal int ReadConfirmed {get;private set;}
     internal int ReadRejected {get;private set;}
     public LinkState State => _state;
@@ -120,25 +122,31 @@ internal sealed class Conversation(History history,Settings settings,Func<ITrans
     // 只使用当前连接刚刚核对过的句柄。窗口给的是本机记录 ID，不能自行指定手机句柄。
     public async Task Seen(int thread,IReadOnlySet<long>? visible,int epoch)
     {
-        if(epoch!=Epoch||Book.Get(thread)==null)return;
-        if(Book.Seen(thread,visible))Changed?.Invoke(new(0,"",thread,false));
+        if(epoch!=Epoch)return;
+        if(Book.Seen(thread,visible,out var targets))Changed?.Invoke(new(0,"",thread,false));
         if(!settings.Value.SyncRead||!State.Ready)return;
+        foreach(int member in targets)
+            await SeenAddress(thread,member,visible,epoch);
+    }
+    private async Task SeenAddress(int origin,int thread,IReadOnlySet<long>? visible,int epoch)
+    {
         bool held=false;
         try
         {
             await _transportGate.WaitAsync(_lifetime.Token);held=true;
-            if(epoch!=Epoch||_attached!=epoch||_active==null||!_handles.TryGetValue(thread,out var map))return;
-            foreach(var (id,items) in map.ToArray())
+            if(epoch!=Epoch||_attached!=epoch||_active==null||!Book.Related(origin,thread)||!_handles.TryGetValue(thread,out var map))return;
+            foreach(var (id,items) in map)
             {
-                if(visible!=null&&!visible.Contains(id))continue;
+                if(_processedReads.Contains(id)||visible!=null&&!visible.Contains(id))continue;
                 foreach(var entry in items)
                 {
                     if(epoch!=Epoch||!settings.Value.SyncRead||Book.Get(thread)==null)return;
                     if(await _active.SetReadAsync(entry,_lifetime.Token))ReadConfirmed++;
                     else ReadRejected++;
                 }
-                map.Remove(id);
+                _processedReads.Add(id);
             }
+            if(visible==null)_handles.Remove(thread);
         }
         catch(OperationCanceledException){}
         finally{if(held)_transportGate.Release();}
@@ -176,10 +184,12 @@ internal sealed class Conversation(History history,Settings settings,Func<ITrans
                     Set(read.State);
                     long cutoff=Math.Max(_opened-60000,DateTimeOffset.Now.AddMinutes(-4).ToUnixTimeMilliseconds());
                     _handles.Clear();
+                    _processedReads.Clear();
+                    bool signaled=false;
                     foreach(var batch in Book.Import(read.Items,device,()=>generation==Epoch&&!ct.IsCancellationRequested))
                     {
                         if(generation!=Epoch)break;
-                        _handles[batch.Thread]=batch.Handles;
+                        if(batch.Handles.Count>0)_handles[batch.Thread]=batch.Handles;
                         // 先固定提醒数量，避免界面清除未读时漏掉阅读历史期间的「新消息」提示。
                         MessageAlert? alert=null;
                         if(batch.Changed)
@@ -189,8 +199,11 @@ internal sealed class Conversation(History history,Settings settings,Func<ITrans
                                 with{Thread=batch.Thread,ContentChanged=batch.ContentChanged};
                         }
                         // 本机已读不依赖手机是否提供句柄，也不受回写开关影响。
-                        if(batch.Thread==Book.ActiveId&&(batch.Changed||batch.Handles.Count!=0&&settings.Value.SyncRead))
+                        if(!signaled&&(batch.Changed||batch.Handles.Count!=0&&settings.Value.SyncRead)&&Book.Related(batch.Thread,Book.ActiveId))
+                        {
+                            signaled=true;
                             Readable?.Invoke(batch.Thread);
+                        }
                         if(alert is { } incoming)Changed?.Invoke(incoming);
                     }
                 }
@@ -231,13 +244,23 @@ internal sealed class Conversation(History history,Settings settings,Func<ITrans
             if (!acquired || _active is null || !_state.Ready || _active.Via!=via || _attached!=epoch || Epoch!=epoch
                 || DateTimeOffset.Now-_lastRead>TimeSpan.FromSeconds(50))
                 return Result.No("连接已变化，没有发送。请确认连接后再试。");
-            if(Book.Get(thread) is not { } recipient||
-                (replyTo==null?Book.ActiveId!=thread:recipient.Number!=replyTo||recipient.Muted||!settings.Value.Notify)||
-                recipient.Device!=settings.Value.BoundDevice||Address.Phone(recipient.Number) is not { } number)
-                return Result.No("收件人已变化，没有发送。");
-            store=Book.Store(thread);
-            item=store.BeginSend(body,via,keepDraft:replyTo!=null);
-            Book.Refresh(thread);
+            var prefs=settings.Value;
+            string number;
+            int editor=thread;
+            // 等同步批次释放蓝牙后再取最新来信。通知里的快捷回复仍只发送给原通知地址。
+            lock(history.Sync)
+            {
+                var recipient=replyTo==null?Book.ReplyAddress(thread):Book.Get(thread);
+                if(recipient==null||recipient.Device!=prefs.BoundDevice||
+                    (replyTo==null?Book.ActiveId!=thread:recipient.Number!=replyTo||Book.Muted(thread)||!prefs.Notify)||
+                    Address.Recipient(recipient.Number) is not { } target)
+                    return Result.No("收件人已变化，没有发送。");
+                number=target;
+                thread=recipient.Id;
+                store=Book.Store(thread);
+                item=store.BeginSend(body,via,replyTo==null?Book.Store(editor):null);
+                Book.RefreshSent(editor,thread);
+            }
             Changed?.Invoke(new(0,"",thread));
             var result=await _active.SendAsync(number,body,_lifetime.Token);
             store.FinishSend(item.Id,result.State);

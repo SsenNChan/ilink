@@ -37,7 +37,7 @@ internal sealed partial class History
                 var h=this;
                 if(id!=0&&!_children.TryGetValue(id,out h))continue;
                 h._items.Clear();h._byId.Clear();h._sources.Clear();h._seen.Clear();h._folded.Clear();
-                h._previousBluetooth=null;
+                h._previousBluetooth=null;h._previousOrder=null;
                 h._marks=[];h._hidden=[];h._tapEvents=[];h._lastTapAt=h._indexedThrough=0;
                 h._indexDirty=false;h._backfill=null;
                 h.Load(false);
@@ -55,6 +55,7 @@ internal sealed partial class Inbox
         lock(Sync)
         {
             _keepFrom=now.AddDays(-7).ToUnixTimeMilliseconds();
+            _lastImport=null;
             var affected=_root.ExpireBefore(_keepFrom);
             // 也修复上一次删除已提交、会话摘要还没有来得及落盘的情况。
             foreach(var d in _items.Values.ToArray())

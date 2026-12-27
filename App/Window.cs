@@ -12,7 +12,7 @@ internal sealed partial class DeskWindow
     private const string Origin="https://ilink.invalid/";
     private readonly Launch _launch;
     private Launch.Session? _session;
-    private History _history=>_book.Current;
+    private History.Timeline _history=>_book.Timeline;
     private Settings _settings=>_session!.Settings;
     private Conversation _connection=>_session!.Connection;
     private readonly bool _isolated;
@@ -60,7 +60,7 @@ internal sealed partial class DeskWindow
         _selectionTimer.Tick+=(_,_)=>{_selectionTimer.Stop();_selectionWrite=SaveSelection();};
         _connection.Changed+=incoming=>Ui(()=>{
             PublishInbox();
-            if(incoming.Thread==_shown)
+            if(_book.Related(incoming.Thread,_shown))
             {
                 if(_through!=0&&incoming.Count>0)Tell("incoming",incoming.Count);
                 if(incoming.ContentChanged)PublishMessages();
@@ -184,6 +184,15 @@ internal sealed partial class DeskWindow
         await FlushDraft();
         if(quit)await Exit();else Close();
     }
+    internal void RequestQuit()=>Ui(async ()=>{
+        long deadline=Environment.TickCount64+14500;
+        while(!_exiting&&(_session==null||_handlingSend||_connection.Sending))
+        {
+            if(Environment.TickCount64>=deadline)return;
+            await Task.Delay(80);
+        }
+        if(!_exiting)await CloseFromSystem(true);
+    });
     private void Close()
     {
         if (_exiting||_session==null) return;
@@ -327,14 +336,14 @@ internal sealed partial class DeskWindow
                 string name = e.Request.Uri switch
                 {
                     Origin or Origin+"index.html"=>"index.html", Origin+"app.css"=>"app.css",
-                    Origin+"app.js"=>"app.js",Origin+"App.ico"=>"App.ico",_=>""
+                    Origin+"app.js"=>"app.js",Origin+"boot.js"=>"boot.js",Origin+"App.ico"=>"App.ico",_=>""
                 };
                 if(name.Length==0 || e.Request.Method!="GET")
                 {
                     e.Response=env.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");
                     return;
                 }
-                string type=name switch { "app.css"=>"text/css", "app.js"=>"text/javascript","App.ico"=>"image/x-icon",_=>"text/html" };
+                string type=name switch { "app.css"=>"text/css", "app.js" or "boot.js"=>"text/javascript","App.ico"=>"image/x-icon",_=>"text/html" };
                 string headers="Content-Type: "+type+"; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
                     +"Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
                 e.Response=env.CreateWebResourceResponse(Resource(name),200,"OK",headers);

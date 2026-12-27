@@ -74,7 +74,7 @@ internal sealed record AlertAction(int Thread,string Device,string Number,string
     internal static AlertAction? ForMessage(Dialog d,MessageAlert alert,bool acknowledged)
     {
         var code=alert.Count==1?VerificationCode.Find(alert.Text):null;
-        bool reply=acknowledged&&Address.Phone(d.Number)!=null;
+        bool reply=acknowledged&&Address.Recipient(d.Number)!=null;
         return !reply&&code==null?null:new(d.Id,d.Device,d.Number,"",reply,code,(d.Unseen??[]).ToHashSet());
     }
 }

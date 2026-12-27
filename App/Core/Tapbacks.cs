@@ -261,6 +261,7 @@ internal sealed partial class History
             if(last!=null)active[target]=new Tapback(last.Kind,last.At);
         }
         _hidden=hidden;
+        _lastIncoming=null;
         _marks=active;
     }
 }

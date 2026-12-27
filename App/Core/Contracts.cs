@@ -30,7 +30,7 @@ internal static class Address
     // 不用末尾几位猜收件人。号码在保存和生成信封时各校验一次，拒绝多号码与 vCard 控制字符。
     internal static string? Phone(string? input)
     {
-        if(string.IsNullOrEmpty(input)||input.Length>80)return null;
+        if(string.IsNullOrEmpty(input)||input.Length>80||input.Contains('@'))return null;
         // 手机清单中的号码通常已经规范化，纯 ASCII 数字无需正则替换和二次分配。
         if(input.Length is >=3 and <=24&&!input.AsSpan().ContainsAnyExceptInRange('0','9'))return input;
         if(input.Length is >=4 and <=16&&input[0]=='+'&&input[1] is >= '1' and <= '9'
@@ -42,15 +42,45 @@ internal static class Address
         if(!Regex.IsMatch(s,@"\A(?:\+[1-9][0-9]{2,14}|[0-9]{3,24})\z"))return null;
         return s;
     }
+    // iMessage 与 RCS 都可能使用带域名的地址。不能把 @ 前的数字当成电话号码。
+    internal static string? Mailbox(string? input)
+    {
+        if(string.IsNullOrEmpty(input)||input.Length>270||!input.Contains('@'))return null;
+        var value=input.Trim(' ');
+        if(value.StartsWith("mailto:",StringComparison.OrdinalIgnoreCase))value=value[7..];
+        else if(value.StartsWith("sip:",StringComparison.OrdinalIgnoreCase))value=value[4..];
+        int at=value.IndexOf('@');
+        if(at is <1 or >64||value.Length>254||value[0]=='.'||value[at-1]=='.'||value.Contains("..",StringComparison.Ordinal))return null;
+        foreach(char c in value.AsSpan(0,at))
+            if(!char.IsAsciiLetterOrDigit(c)&&c is not ('.' or '-' or '_' or '+' or '\'' or '%' or '='))return null;
+        var domain=value.AsSpan(at+1);
+        if(!domain.Contains('.'))return null;
+        int size=0;
+        for(int i=0;i<domain.Length;i++)
+        {
+            char c=domain[i];
+            if(c=='.')
+            {
+                if(size==0||domain[i-1]=='-')return null;
+                size=0;
+                continue;
+            }
+            if(!char.IsAsciiLetterOrDigit(c)&&(c!='-'||size==0))return null;
+            if(++size>63)return null;
+        }
+        return size>=2&&domain[^1]!='-'?value:null;
+    }
+    internal static string? Recipient(string? input)=>input?.Contains('@')==true?Mailbox(input):Phone(input);
     internal static string? Incoming(string? input)
     {
-        if(Phone(input) is { } number)return number;
+        if(Recipient(input) is { } number)return number;
         if(string.IsNullOrWhiteSpace(input)||input.Length>128||input.Any(char.IsControl))return null;
         string s=input.Trim();
-        // iMessage 邮箱、字母发信人只收不发，保留完整地址。
+        // 保留旧版记录及只读的字母发信人，发送时另行校验。
         return Regex.IsMatch(s,@"\A(?:[a-zA-Z0-9_.+\-]+@[a-zA-Z0-9.\-]+|[\p{L}0-9][\p{L}0-9 ._\-]{0,47})\z")?s:null;
     }
-    internal static string Key(string number)=>number.Length==14&&number.StartsWith("+86",StringComparison.Ordinal)?number[3..]:number;
+    internal static string Key(string number)=>number.Contains('@')?number.ToLowerInvariant():
+        number.Length==14&&number.StartsWith("+86",StringComparison.Ordinal)?number[3..]:number;
     internal static bool Same(string? a,string? b) => Incoming(a) is { } left&&Incoming(b) is { } right&&Key(left)==Key(right);
     internal static string Display(string value) => value==Target.Number?Target.Display:value;
 }

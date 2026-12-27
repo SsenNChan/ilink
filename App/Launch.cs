@@ -34,7 +34,7 @@ internal sealed class Launch : IDisposable
                     settings.Update(p=>p with{Width=988,Height=Math.Max(720,p.Height),Left=null,Top=null});
                 var draft=inbox.Active==null?"":inbox.Current.Draft;
                 // 首屏解密错误在显示前报告。同步后重新取列表，避免使用旧快照。
-                if(!startInTray&&inbox.Active!=null)inbox.Current.Get("",History.PageSize,out _);
+                if(!startInTray&&inbox.Active!=null)inbox.Timeline.Get("",History.PageSize,out _);
                 return new Session(store,settings,draft,new Conversation(store,settings,transport,inbox));
             }
             catch { if(_ownsStore)store.Dispose();throw; }

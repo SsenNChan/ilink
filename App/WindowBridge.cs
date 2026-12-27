@@ -171,7 +171,7 @@ internal sealed partial class DeskWindow
             if (data.ValueKind!=JsonValueKind.Object) return;
             type=Str(data,"type");
             if (!_ready && type!="init") return;
-            if(type is "more" or "later" or "latest" or "search" or "prepareSearch" or "locate" or "draft" or "send")
+            if(type is "more" or "later" or "latest" or "search" or "prepareSearch" or "locate" or "draft" or "send" or "replyAddress" or "followIncoming")
                 if(Num(data,"rev")!=_revision||Num(data,"thread")!=_shown||_shown<0)return;
             switch (type)
             {
@@ -271,6 +271,14 @@ internal sealed partial class DeskWindow
                 case "retry": if(!_connection.Sending){_connection.Reconnect();TrackNotifications(true);}break;
                 case "retryNotifications": TrackNotifications(true);break;
                 case "new": CreateThread(Str(data));break;
+                case "replyAddress":
+                    int address=Num(data);
+                    if(_handlingSend||_connection.Sending||!_book.SetReplyAddress(_shown,address))break;
+                    if(address!=_shown)OpenThread(address);else PublishInbox();
+                    break;
+                case "followIncoming":
+                    if(!_handlingSend&&_book.SetReplyAddress(_shown,On(data)?null:Num(data,"address")))PublishInbox();
+                    break;
                 case "select": OpenThread(Num(data),Math.Max(0,Num(data,"message")),Math.Max(0,Num(data,"anchor")));break;
                 case "action": ThreadAction(Num(data),Str(data,"action"),Num(data,"before"));break;
                 case "chatVisible":

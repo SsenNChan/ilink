@@ -347,7 +347,7 @@ internal sealed partial class DeskWindow
         if(!_cardWork.IsCompleted){QueueCard();return;}
         var p=_settings.Value;
         var model=p.StartPanel?new PanelModel(_phone.Name,_phone.Code=="ready"||_connection.State.Ready,_phone.Battery,_badge,
-            RecentItem.Merge(_book.Rows(),_feed,p,_book.PhotoSource)):null;
+            RecentItem.Merge(_book.VisibleRows(),_feed,p,_book.PhotoSource)):null;
         // 卡片解析、GDI 和磁盘写入放在后台串行完成。
         var panel=_panel;
         _cardWork=Task.Run(()=>panel.Update(model));

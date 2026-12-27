@@ -14,7 +14,8 @@ internal sealed record ContactCard(string Name, string Photo = "")
     }
 }
 
-internal record DirectoryEntry(string Name,string Number,[property:System.Text.Json.Serialization.JsonIgnore]string Photo="");
+internal record DirectoryEntry(string Name,string Number,[property:System.Text.Json.Serialization.JsonIgnore]string Photo="",
+    [property:System.Text.Json.Serialization.JsonIgnore]int Card=0);
 
 internal static class PhoneBook
 {
@@ -61,7 +62,7 @@ internal static class PhoneBook
             }
             text=Encoding.UTF8.GetString(stream.ToArray());
         }
-        return Regex.Replace(text,@"\\([,;\\nN])",m=>m.Groups[1].Value is "n" or "N" ? " " : m.Groups[1].Value);
+        return text.Contains('\\')?Regex.Replace(text,@"\\([,;\\nN])",m=>m.Groups[1].Value is "n" or "N" ? " " : m.Groups[1].Value):text;
     }
     private static string Photo(string encoded)
     {
@@ -76,10 +77,10 @@ internal static class PhoneBook
         }
         catch (FormatException) { return ""; }
     }
-    private static ContactCard? ParseFields(byte[] vcard,string? expected,List<string>? phones)
+    private static ContactCard? ParseFields(string vcard,string? expected,List<string>? addresses)
     {
         if(vcard.Length==0||vcard.Length>2500000)return null;
-        string text=Encoding.UTF8.GetString(vcard).TrimStart('\uFEFF').Trim('\r','\n','\0').ReplaceLineEndings("\n");
+        string text=vcard.TrimStart('\uFEFF').Trim('\r','\n','\0').ReplaceLineEndings("\n");
         if(!text.StartsWith("BEGIN:VCARD\n",StringComparison.OrdinalIgnoreCase)
             ||text.IndexOf("BEGIN:VCARD",1,StringComparison.OrdinalIgnoreCase)>=0
             ||text.IndexOf("END:VCARD",StringComparison.OrdinalIgnoreCase)!=text.Length-"END:VCARD".Length
@@ -105,15 +106,21 @@ internal static class PhoneBook
             int split=field.IndexOf(':');
             if(split<=0)continue;
             string header=field[..split],value=field[(split+1)..];
-            string key=header.Split(';')[0].Split('.')[^1].ToUpperInvariant();
+            int suffix=header.IndexOf(';');
+            string key=suffix<0?header:header[..suffix];
+            key=key[(key.LastIndexOf('.')+1)..].ToUpperInvariant();
             if(key=="PHOTO") { image=Photo(value);continue; }
-            if(value.Length>1500) continue;
+            if(value.Length>1500||key is not ("FN" or "N" or "TEL" or "EMAIL"))continue;
             string decoded=Decode(value,header).Trim();
             switch(key)
             {
-                case "TEL":
-                    if(Address.Phone(decoded) is { } address)phones?.Add(address);
-                    match |= Address.Same(expected,decoded);break;
+                case "TEL":case "EMAIL":
+                    if((key=="TEL"?Address.Phone(decoded):Address.Mailbox(decoded)) is { } address)
+                    {
+                        addresses?.Add(address);
+                        if(expected!=null&&Address.Same(expected,address))match=true;
+                    }
+                    break;
                 case "FN": formatted=ContactCard.CleanName(decoded);break;
                 case "N":
                     var parts=decoded.Split(';');
@@ -126,46 +133,54 @@ internal static class PhoneBook
         return match||expected==null ? new ContactCard(formatted.Length>0?formatted:structured,image) : null;
     }
 
-    public static ContactCard? Parse(byte[] vcard,string expected=Target.Number)=>ParseFields(vcard,expected,null);
-    internal static List<DirectoryEntry> ParseDirectory(byte[] data)
+    public static ContactCard? Parse(byte[] vcard,string expected=Target.Number)=>
+        vcard.Length>2500000?null:ParseFields(Encoding.UTF8.GetString(vcard),expected,null);
+    internal static List<DirectoryEntry> ParseDirectory(byte[] data)=>ParseDirectory(data,0,out _);
+    internal static List<DirectoryEntry> ParseDirectory(byte[] data,int offset,out int count)
     {
         string text=Encoding.UTF8.GetString(data);
         var rows=new List<DirectoryEntry>();
-        int pos=0;
+        int pos=0;count=0;
+        var numbers=new List<string>();
         while(pos<text.Length)
         {
             int start=text.IndexOf("BEGIN:VCARD",pos,StringComparison.OrdinalIgnoreCase);
             if(start<0)break;
             int end=text.IndexOf("END:VCARD",start,StringComparison.OrdinalIgnoreCase);
-            if(end<0)break;
+            if(end<0)throw new InvalidDataException("通讯录末页不完整。");
             pos=end+9;
-            var numbers=new List<string>();
-            var card=ParseFields(Encoding.UTF8.GetBytes(text[start..pos]),null,numbers);
-            if(card is not {Name.Length:>0})continue;
-            foreach(var number in numbers.Distinct())rows.Add(new(card.Name,number,card.Photo));
+            count++;
+            numbers.Clear();
+            var card=ParseFields(text[start..pos],null,numbers);
+            if(card==null)continue;
+            foreach(var number in numbers.DistinctBy(Address.Key))rows.Add(new(card.Name,number,card.Photo,offset+count));
         }
         return rows;
     }
     // 先交付可搜索的姓名和号码，再按页读取照片。两次查询之间可能发生重排，按号码及姓名合并。
-    public static async Task<DirectoryEntry[]> Directory(string deviceKey,CancellationToken ct,Action<DirectoryEntry[]>? progress=null)
+    public static async Task<DirectoryEntry[]> Directory(string deviceKey,CancellationToken ct,Action<DirectoryEntry[]>? progress=null,bool includePhotos=true)
     {
         var device=(await DeviceCatalog.Find(ct,true)).FirstOrDefault(x=>x.Key==deviceKey&&x.Allowed);
         if(device==null)return [];
         using var radio=new Radio();
         await radio.Open(device,ct,true);
-        var found=new Dictionary<(string,string),DirectoryEntry>();
-        DirectoryEntry[] Rows()=>found.Values.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var found=new List<DirectoryEntry>();
+        Dictionary<(string Key,string Name),int>? lookup=null;
+        DirectoryEntry[] Rows()=>found.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
         async Task<int> Page(int offset,int size,bool photos)
         {
-            var args=Bytes.App(6,8,0,0,0,0,0,0,0,photos?(byte)0x8f:(byte)0x87,7,1,1,4,2,(byte)(size>>8),(byte)size,
+            // PBAP Filter 第 8 位为 EMAIL，第 7 位为 TEL。
+            var args=Bytes.App(6,8,0,0,0,0,0,0,1,photos?(byte)0x8f:(byte)0x87,7,1,1,4,2,(byte)(size>>8),(byte)size,
                 5,2,(byte)(offset>>8),(byte)offset);
             var data=await radio.Protocol.Get("telecom/pb.vcf","x-bt/phonebook",args,ct);
-            foreach(var row in ParseDirectory(data))
+            var rows=ParseDirectory(data,offset,out int count);
+            if(!photos)found.AddRange(rows);
+            else foreach(var row in rows)
             {
-                var id=(row.Number,row.Name);
-                if(!photos||row.Photo.Length>0&&found.ContainsKey(id))found[id]=row;
+                if(row.Photo.Length>0&&lookup!.TryGetValue((Address.Key(row.Number),row.Name),out int index)&&index>=0)
+                    found[index]=found[index] with{Photo=row.Photo};
             }
-            return Regex.Count(Encoding.UTF8.GetString(data),"BEGIN:VCARD",RegexOptions.IgnoreCase);
+            return count;
         }
         try
         {
@@ -177,7 +192,14 @@ internal static class PhoneBook
                 if(count<256)break;
             }
             if(found.Count==0)return [];
+            if(!includePhotos)return found.ToArray();
             progress?.Invoke(Rows());
+            lookup=[];
+            for(int i=0;i<found.Count;i++)
+            {
+                var key=(Address.Key(found[i].Number),found[i].Name);
+                if(!lookup.TryAdd(key,i))lookup[key]=-1;
+            }
             long last=Environment.TickCount64;
             for(int offset=0;offset<total;)
             {
@@ -209,12 +231,12 @@ internal static class PhoneBook
                 // 先用不含照片的轻量名片核对完整号码。大图慢或超时时，姓名仍可先显示。
                 if(nameReady!=null)
                 {
-                    var label=Parse(await obex.Get(handle,"x-bt/vcard",Bytes.App(6,8,0,0,0,0,0,0,0,0x87,7,1,1),ct),expected);
+                    var label=Parse(await obex.Get(handle,"x-bt/vcard",Bytes.App(6,8,0,0,0,0,0,0,1,0x87,7,1,1),ct),expected);
                     if(label==null)continue;
                     if(label.Name.Length>0)nameReady(expected,label.Name);
                 }
                 // 带照片的名片再次核对号码，避免两次读取之间手机重排了名片。
-                var data=await obex.Get(handle,"x-bt/vcard",Bytes.App(6,8,0,0,0,0,0,0,0,0x8f,7,1,1),ct);
+                var data=await obex.Get(handle,"x-bt/vcard",Bytes.App(6,8,0,0,0,0,0,0,1,0x8f,7,1,1),ct);
                 var card=Parse(data,expected);
                 trace?.Invoke($"target-verified={card!=null} name={card?.Name.Length>0} photo={card?.Photo.Length>0}");
                 if(card!=null)return card;

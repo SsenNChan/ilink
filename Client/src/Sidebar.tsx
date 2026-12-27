@@ -88,7 +88,7 @@ function ThreadPopup({t}:{t:Thread}){
     <MenuItem onSelect={act(t.pinned?'unpin':'pin')}><Icon name="pin"/>{t.pinned?'取消置顶':'置顶'}</MenuItem>
     <MenuItem onSelect={act(t.unread?'read':'unread')}><Icon name="mail"/>{t.unread?'标记为已读':'标记为未读'}</MenuItem>
     <MenuItem onSelect={act('mute')}><Icon name={t.muted?'bell':'mute'}/>{t.muted?'显示提醒':'隐藏提醒'}</MenuItem>
-    <MenuItem onSelect={()=>copy(t.number)}><Icon name="copy"/>复制号码</MenuItem>
+    <MenuItem onSelect={()=>copy(t.number)}><Icon name="copy"/>{t.number.includes('@')?'复制地址':'复制号码'}</MenuItem>
   </MenuContent>
 }
 function Match({text,term}:{text:string;term:string}){
@@ -109,10 +109,14 @@ export function Sidebar(){
   const size=hidden?0:cover?width:Math.min(maxWidth,split||(expanded?Math.max(270,prefs.sidebar):prefs.sidebar))
   const rail=!hidden&&!expanded&&(size<220||width<745&&!split)
   const actual=rail?prefs.railWidth:size
-  const rows=useMemo(()=>threads.filter(t=>(filter!=='unread'||t.unread>0)&&(!term||(label(t)+' '+t.number+' '+t.preview+' '+t.draftLine).toLocaleLowerCase().includes(term))),[threads,filter,term])
+  const rows=useMemo(()=>threads.filter(t=>(filter!=='unread'||t.unread>0)&&(!term||(label(t)+' '+t.number+' '+t.preview+' '+t.draftLine).toLocaleLowerCase().includes(term)||t.endpoints?.some(e=>e.number.toLowerCase().includes(term)))),[threads,filter,term])
   const pinned=useMemo(()=>searching?[]:rows.filter(t=>t.pinned),[rows,searching])
   const regular=useMemo(()=>searching?rows:rows.filter(t=>!t.pinned),[rows,searching])
-  const byId=useMemo(()=>new Map(threads.map(t=>[t.id,t])),[threads])
+  const byId=useMemo(()=>{
+    const index=new Map<number,Thread>()
+    for(const t of threads){index.set(t.id,t);t.endpoints?.forEach(e=>index.set(e.id,t))}
+    return index
+  },[threads])
   const target=byId.get(menu)
   const composing=useRef(false)
   const list=useRef<HTMLDivElement>(null)
@@ -222,38 +226,51 @@ export function Sidebar(){
 }
 
 // 只折叠完整的中国大陆手机区号。仅靠相似的前缀或尾号不能确定收件人。
-function phoneKey(number:string){return /^\+86\d{11}$/.test(number)?number.slice(3):number}
+function addressKey(number:string){return /^\+86\d{11}$/.test(number)?number.slice(3):number.toLowerCase()}
+function validAddress(s:string){
+  if(!s.includes('@'))return /^(?:\+[1-9][0-9]{2,14}|[0-9]{3,24})$/.test(s)
+  const [local,domain,extra]=s.split('@')
+  if(extra!==undefined||s.length>254||!local||local.length>64||!domain?.includes('.'))return false
+  if(!/^[A-Za-z0-9_+'%=-]+(?:\.[A-Za-z0-9_+'%=-]+)*$/.test(local))return false
+  const labels=domain.split('.')
+  return labels[labels.length-1].length>=2&&labels.every(label=>/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label))
+}
 type Recipient={name:string;number:string;photo:string;key:string;search:string}
 function Write(){
   const {directory,threads}=useDesk('directory','threads')
   const [value,setValue]=useState(''),[picked,setPicked]=useState(''),[limit,setLimit]=useState(60)
   const term=value.trim().toLocaleLowerCase()
-  const raw=term.replace(/^tel:/,'').replace(/[ ().\-\u00a0\u200e\u200f\u202a-\u202e\u2066-\u2069\u2010\u2011]/g,'')
-  const number=/^(?:\+[1-9][0-9]{2,14}|[0-9]{3,24})$/.test(raw)
+  const mail=term.includes('@')
+  const raw=mail?value.trim().replace(/^(?:mailto|sip):/i,''):term.replace(/^tel:/,'').replace(/[ ().\-\u00a0\u200e\u200f\u202a-\u202e\u2066-\u2069\u2010\u2011]/g,'')
+  const valid=validAddress(raw)
   const people=useMemo(()=>{
     const index=new Map<string,Recipient>()
     const add=(r:{name:string;number:string;photo?:string})=>{
-      if(!/^\+?\d+$/.test(r.number))return
-      const key=phoneKey(r.number),prev=index.get(key)
+      if(!validAddress(r.number))return
+      const key=addressKey(r.number),prev=index.get(key)
       if(prev&&(prev.name||!r.name)&&(!r.photo||prev.photo))return
       index.set(key,{name:prev?.name||r.name,number:prev?.number||r.number,photo:prev?.photo||r.photo||'',key,
         search:(r.name+' '+r.number+' '+key).toLocaleLowerCase()})
     }
-    threads.forEach(add);directory.rows.forEach(add)
+    for(const t of threads){
+      add(t)
+      t.endpoints?.forEach(e=>add({name:t.name,number:e.number,photo:t.photo}))
+    }
+    directory.rows.forEach(add)
     return index
   },[threads,directory.rows])
   const matches=useMemo(()=>{
-    const key=number?phoneKey(raw):''
+    const key=valid?addressKey(raw):''
     const result:Recipient[]=[]
     // 完整号码固定为第一项，即使通讯录稍后才返回或另一个号码碰巧包含它。
-    if(number)result.push(people.get(key)??{number:raw,name:'',photo:'',key,search:''})
+    if(valid)result.push(people.get(key)??{number:raw,name:'',photo:'',key,search:''})
     for(const r of people.values()){
       if(r.key===key)continue
-      if(!term||r.search.includes(term)||raw&&r.number.includes(raw))result.push(r)
+      if(!term||r.search.includes(term)||!mail&&raw&&r.number.includes(raw))result.push(r)
     }
     return result
-  },[people,number,term,raw])
-  const cursor=picked?matches.findIndex(r=>r.key===picked):0
+  },[people,valid,term,raw,mail])
+  const cursor=picked?matches.findIndex(r=>r.key===picked):mail&&!valid?-1:0
   useLayoutEffect(()=>{focus('recipient')},[])
   useLayoutEffect(()=>{
     if(cursor>=limit){setLimit(cursor+60);return}
@@ -262,7 +279,7 @@ function Write(){
   const choose=(n=cursor)=>{if(matches[n])newThread(matches[n].number)}
   return <>
     <div className="toLine">
-      <input id="recipient" autoComplete="off" spellCheck={false} aria-label="收件人" maxLength={80} value={value}
+      <input id="recipient" autoComplete="off" spellCheck={false} aria-label="收件人" maxLength={512} value={value}
         role="combobox" aria-expanded={!!matches.length} aria-controls="recipients" aria-autocomplete="list"
         aria-activedescendant={term&&matches[cursor]?'r'+cursor:undefined}
         onChange={e=>{
@@ -291,7 +308,7 @@ function Write(){
       </div>
       {matches.length>limit&&<button className="morePeople" onClick={()=>setLimit(v=>v+60)}>显示更多联系人</button>}
       {directory.loading&&<p>正在读取 iPhone 联系人…</p>}
-      {!matches.length&&!directory.loading&&<p>{term?'没有匹配的联系人，请检查号码。':'输入手机号码即可开始对话。'}</p>}
+      {!matches.length&&!directory.loading&&<p>{term?'没有匹配的联系人，请检查地址。':'输入电话号码或邮箱地址即可开始对话。'}</p>}
     </div>
   </>
 }
@@ -301,7 +318,15 @@ function Details(){
   if(!t)return null
   return <div className="threadDetails">
     <Portrait card={t}/><strong>{label(t)}</strong>
-    <button className="copyAddress" onClick={()=>copy(t.number)} aria-label="复制号码">{t.number}<Icon name="copy"/></button>
+    <button className="copyAddress" onClick={()=>copy(t.number)} aria-label={t.number.includes('@')?'复制地址':'复制号码'}>{t.number}<Icon name="copy"/></button>
+    {t.endpoints&&<div className="settingGroup endpointChoices" role="group" aria-label="发送地址">
+      {t.endpoints.map(e=><button key={e.id} type="button" aria-pressed={t.replyId===e.id}
+        onClick={()=>{post('replyAddress',e.id);overlay(null)}}>
+        <span>{e.number}</span>{e.hasDraft&&<small>草稿</small>}{t.replyId===e.id&&<Icon name="tick"/>}
+      </button>)}
+      <div className="detailRow"><Toggle id="followIncoming" label="自动跟随来信地址" checked={t.followIncoming}
+        onChange={on=>post('followIncoming',on,{address:t.replyId})}/></div>
+    </div>}
     <div className="settingGroup">
       <div className="detailRow"><Icon name="pin"/><Toggle id="pinConversation" label="置顶对话" checked={!!t.pinned}
         onChange={on=>threadAction(t.id,on?'pin':'unpin')}/></div>

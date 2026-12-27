@@ -1,5 +1,8 @@
 namespace PokeDesk.Bluetooth;
 
+// 读取完成后清单及条目不再变化。引用相同表示同一次连接中的同一份完整清单。
+internal sealed class MapListing(List<Observed> items):System.Collections.ObjectModel.ReadOnlyCollection<Observed>(items);
+
 // 一次只占用有限的蓝牙读时段。没有文字的附件、失效句柄和损坏的正文延后重试，
 // 防止它们每轮耗尽配额，使排在后面的文字消息一直无法到达。
 internal sealed class MessageBatch
@@ -7,23 +10,30 @@ internal sealed class MessageBatch
     private readonly Dictionary<string,Observed> _cache=[];
     private readonly Dictionary<string,(bool Mine,long Due,int Retry)> _unavailable=[];
     internal readonly Dictionary<string,Observed> Current=[];
-    private sealed record Completed(byte[] Inbox,byte[]? Sent,List<Observed> Items);
+    private sealed record Completed(byte[] Inbox,byte[]? Sent,MapListing Items,long RetryAt);
     private Completed? _last;
     internal void Clear(){_cache.Clear();_unavailable.Clear();Current.Clear();_last=null;}
 
-    internal async Task<(List<Observed> Items,bool More,bool MoreSent)> ReadListing(byte[] inbox,byte[]? sent,
+    internal async Task<(IReadOnlyList<Observed> Items,bool More,bool MoreSent)> ReadListing(byte[] inbox,byte[]? sent,
         Func<string,CancellationToken,Task<byte[]>> fetch,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         // 只复用同一连接、同一组文件夹且字节完全相同的清单。仍向会话层交付已读状态和句柄。
-        if(_last is { } last&&(sent==null)==(last.Sent==null)&&inbox.AsSpan().SequenceEqual(last.Inbox)
+        if(_last is { } last&&Environment.TickCount64<last.RetryAt&&(sent==null)==(last.Sent==null)&&inbox.AsSpan().SequenceEqual(last.Inbox)
             &&sent.AsSpan().SequenceEqual(last.Sent))return (last.Items,false,false);
         var rows=MapText.Filter(inbox);
         if(sent!=null)rows.AddRange(MapText.Filter(sent,true));
         var result=await Read(rows,sent!=null,fetch,ct);
-        if(!result.More&&_unavailable.Count==0&&inbox.Length+(sent?.Length??0)<=512*1024)
-            _last=new(inbox,sent,result.Items);
-        return result;
+        if(!result.More&&inbox.Length+(sent?.Length??0)<=512*1024)
+        {
+            // 无文字附件的延时重试期间也能复用完整清单，到期后重新获取正文。
+            long retryAt=long.MaxValue;
+            foreach(var unavailable in _unavailable.Values)
+                if(!unavailable.Mine||sent!=null)retryAt=Math.Min(retryAt,unavailable.Due);
+            _last=new(inbox,sent,new MapListing(result.Items),retryAt);
+            return (_last.Items,false,false);
+        }
+        return (result.Items,result.More,result.MoreSent);
     }
 
     internal async Task<(List<Observed> Items,bool More,bool MoreSent)> Read(IEnumerable<MapItem> listing,

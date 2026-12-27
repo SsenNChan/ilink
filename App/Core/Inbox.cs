@@ -5,7 +5,11 @@ namespace PokeDesk.Core;
 // 会话编号在本机生成，与号码和手机句柄无关。目录、联系人、草稿与正文分别加密。
 internal sealed record Dialog(int Id,string Device,string Number,string Name="",long At=0,string Preview="",bool Mine=false,
     int Pinned=0,bool Muted=false,bool ManualUnread=false,long[]? Unseen=null,bool HasDraft=false,
-    bool HasPhoto=false,long LastId=0)
+    bool HasPhoto=false,long LastId=0,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? Link=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool FixedReply=false)
 {
     [System.Text.Json.Serialization.JsonIgnore] internal int Unread=>Math.Max(ManualUnread?1:0,Unseen?.Length??0);
     [System.Text.Json.Serialization.JsonIgnore] internal string Label=>Name.Length>0?Name:Address.Display(Number);
@@ -32,6 +36,7 @@ internal sealed partial class Inbox
         _byNumber.Clear();
         foreach(var item in _items.Values)
             if(item.Device==_device)_byNumber.TryAdd(Address.Key(item.Number),item.Id);
+        RebuildLinks();
     }
     private void RememberActive()
     {
@@ -111,7 +116,7 @@ internal sealed partial class Inbox
             if(device==_device||current?.Invoke()==false)return;
             if(_device.Length==0&&device.Length>0)
                 foreach(var d in Rows())_items[d.Id]=d with{Device=device};
-            _device=device;_ordered=null;_photos.Clear();MapNumbers();
+            _device=device;_ordered=null;_photos.Clear();_contacts=null;_lastImport=null;MapNumbers();
             if(Active==null)_active=Rows().FirstOrDefault()?.Id??-1;
             Save();
         }
@@ -132,8 +137,8 @@ internal sealed partial class Inbox
         {
             int previous=_items.Count;
             var item=Register(number,name);
-            if(_items.Count!=previous)Save();
-            return item;
+            if(_items.Count!=previous){LinkContacts();Save();}
+            return _items[item.Id];
         }
     }
     internal void PersistSelection()
@@ -154,16 +159,24 @@ internal sealed partial class Inbox
         {
             if(Get(id) is not { } d)return false;
             _active=id;
-            if(d.ManualUnread)_items[id]=d with{ManualUnread=false};
+            bool changed=false;
+            foreach(int member in Members(id))
+                if(_items[member] is {ManualUnread:true} marked)
+                {_items[member]=marked with{ManualUnread=false};changed=true;}
             Refresh(id,false);
-            if(!ReferenceEquals(d,_items[id]))Save();
+            if(changed||!ReferenceEquals(d,_items[id]))Save();
             else if(!deferSelection)RememberActive();
             return true;
         }
     }
     internal string DraftLine(Dialog d)
     {
-        lock(Sync)return d.HasDraft&&d.Device==_device?_root.DraftLine(d.Id):"";
+        lock(Sync)
+        {
+            if(!d.HasDraft||d.Device!=_device)return "";
+            int id=_items[d.Id].HasDraft?d.Id:Members(d.Id).FirstOrDefault(i=>_items[i].HasDraft,d.Id);
+            return _root.DraftLine(id);
+        }
     }
     internal void Draft(int id,string body)
     {
@@ -186,36 +199,60 @@ internal sealed partial class Inbox
             if(Get(id) is not { } d)return false;
             if(action is "pin" or "unpin" or "move")
             {
-                var pinned=Rows().Where(x=>x.Pinned>0&&x.Id!=id).ToList();
-                _items[id]=d with{Pinned=0};
+                var pinned=VisibleRows().Where(x=>x.Pinned>0&&!Related(x.Id,id)).ToList();
+                foreach(int member in Members(id))_items[member]=_items[member] with{Pinned=0};
                 if(action!="unpin")
                 {
-                    int pos=pinned.FindIndex(x=>x.Id==before);
+                    int pos=pinned.FindIndex(x=>Related(x.Id,before));
                     pinned.Insert(pos<0?pinned.Count:pos,d);
                 }
-                for(int i=0;i<pinned.Count;i++)_items[pinned[i].Id]=pinned[i] with{Pinned=i+1};
+                for(int i=0;i<pinned.Count;i++)
+                    foreach(int member in Members(pinned[i].Id))_items[member]=_items[member] with{Pinned=i+1};
             }
             else
             {
-                _items[id]=action switch
+                if(action=="mute")
                 {
-                    "mute"=>d with{Muted=!d.Muted},
-                    "unread"=>d with{ManualUnread=true},
-                    _=>d
-                };
+                    bool muted=!Muted(id);
+                    foreach(int member in Members(id))_items[member]=_items[member] with{Muted=muted};
+                }
+                else if(action=="unread")_items[id]=d with{ManualUnread=true};
+                else return false;
             }
             Save();return true;
         }
     }
-    internal bool Seen(int id,IReadOnlySet<long>? visible)
+    internal bool Seen(int id,IReadOnlySet<long>? visible)=>Seen(id,visible,out _);
+    internal bool Seen(int id,IReadOnlySet<long>? visible,out int[] targets)
     {
         lock(Sync)
         {
-            if(Get(id) is not { } d)return false;
-            long[] remaining=visible==null?[]:(d.Unseen??[]).Where(x=>!visible.Contains(x)).ToArray();
-            if(remaining.Length==(d.Unseen?.Length??0)&&(!d.ManualUnread||visible!=null))return false;
-            _items[id]=d with{Unseen=remaining,ManualUnread=visible!=null&&d.ManualUnread};
-            Save();return true;
+            if(Get(id)==null){targets=[];return false;}
+            // 打开会话一次清除所有地址的本地未读。通知快捷回复只确认该通知列出的消息。
+            targets=visible==null?Members(id):[id];
+            bool changed=false;
+            foreach(int member in targets)
+            {
+                var d=_items[member];
+                if(d.Unread==0)continue;
+                long[] remaining=visible==null?[]:(d.Unseen??[]).Where(x=>!visible.Contains(x)).ToArray();
+                if(remaining.Length==(d.Unseen?.Length??0)&&(!d.ManualUnread||visible!=null))continue;
+                _items[member]=d with{Unseen=remaining,ManualUnread=visible!=null&&d.ManualUnread};
+                changed=true;
+            }
+            if(changed)Save();
+            return changed;
+        }
+    }
+    internal void RefreshSent(int editor,int target)
+    {
+        lock(Sync)
+        {
+            if(editor==target){Refresh(target);return;}
+            // 即使新发件排在已同步的消息之前，仍须保存编辑器清空后的草稿标记。
+            Refresh(editor,false);
+            Refresh(target,false);
+            Save();
         }
     }
     internal void Refresh(int id,bool save=true)
@@ -238,8 +275,11 @@ internal sealed partial class Inbox
     internal string PhotoSource(Dialog? row)
     {
         lock(Sync)
-            return row is {HasPhoto:true}&&row.Device==_device?
-                $"/avatar/{row.Id}/{_photoVersions.GetValueOrDefault(row.Id)}":"";
+        {
+            if(row==null||row.Device!=_device||Get(row.Id) is not { } saved)return "";
+            int id=saved.HasPhoto?row.Id:saved.Link!=null?Members(row.Id).FirstOrDefault(i=>_items[i].HasPhoto,-1):-1;
+            return id<0?"":$"/avatar/{id}/{_photoVersions.GetValueOrDefault(id)}";
+        }
     }
     internal (byte[] Bytes,string Mime)? PhotoFile(string path)
     {
@@ -284,30 +324,51 @@ internal sealed partial class Inbox
         }
     }
     internal bool SetContact(int id,string device,ContactCard contact)
+        =>SetContacts(device,[(id,contact)]);
+    internal bool SetContacts(string device,IEnumerable<(int Id,ContactCard Card)> contacts)
     {
         lock(Sync)
         {
-            if(device!=_device||Get(id) is not { } d)return false;
-            bool imageChanged=Photo(id)!=contact.Photo;
-            if(d.Name==contact.Name&&!imageChanged)return false;
-            if(id==0)_root.SaveContact(device,contact,d.Number);
-            else if(imageChanged)_root.SaveConfig("photo:"+id,contact.Photo);
-            if(imageChanged)
-            {
-                _photos[id]=contact.Photo;
-                _photoVersions[id]=_photoVersions.GetValueOrDefault(id)+1;
-            }
-            _items[id]=d with{Name=contact.Name,HasPhoto=contact.Photo.Length>0};
-            Save();return true;
+            if(device!=_device)return false;
+            bool changed=false;
+            foreach(var (id,card) in contacts)
+                if(Get(id) is { } d)changed|=UpdateContact(d,device,card);
+            if(changed)Save();
+            return changed;
         }
+    }
+    private bool UpdateContact(Dialog d,string device,ContactCard contact)
+    {
+        int id=d.Id;
+        bool imageChanged=Photo(id)!=contact.Photo;
+        if(d.Name==contact.Name&&!imageChanged)return false;
+        if(id==0)_root.SaveContact(device,contact,d.Number);
+        else if(imageChanged)_root.SaveConfig("photo:"+id,contact.Photo);
+        if(imageChanged)
+        {
+            _photos[id]=contact.Photo;
+            _photoVersions[id]=_photoVersions.GetValueOrDefault(id)+1;
+        }
+        _items[id]=d with{Name=contact.Name,HasPhoto=contact.Photo.Length>0};
+        return true;
     }
 
     internal sealed record Batch(int Thread,List<Entry> Added,bool Changed,Dictionary<long,List<Observed>> Handles,bool ContentChanged);
+    private sealed record Imported(MapListing Listing,Batch[] Replay);
+    private Imported? _lastImport;
     internal IReadOnlyList<Batch> Import(IEnumerable<Observed> rows,string? sourceDevice=null,Func<bool>? current=null)
     {
         // 手机可能在同一批清单中混用 +86 与国内号码。每个会话只合并一次并保留全部已读句柄。
         string device=sourceDevice??Device;
-        var groups=rows.Where(row=>row.At>=_keepFrom).Select(row=>(row,number:Address.Incoming(row.Peer)))
+        long keepFrom;
+        lock(Sync)
+        {
+            if(_device!=device||current?.Invoke()==false)return [];
+            if(_lastImport is { } last&&ReferenceEquals(rows,last.Listing))return last.Replay;
+            _lastImport=null;
+            keepFrom=_keepFrom;
+        }
+        var groups=rows.Where(row=>row.At>=keepFrom).Select(row=>(row,number:Address.Incoming(row.Peer)))
             .Where(x=>x.number!=null).GroupBy(x=>Address.Key(x.number!))
             .Select(g=>(Number:g.First().number!,Name:g.LastOrDefault(x=>x.row.Name.Length>0).row?.Name??"",
                 Items:g.Select(x=>x.row).ToArray())).ToArray();
@@ -316,11 +377,11 @@ internal sealed partial class Inbox
         bool dirty=false;
         lock(Sync)
         {
-            if(_device!=device||current?.Invoke()==false)return [];
+            if(_device!=device||_keepFrom!=keepFrom||current?.Invoke()==false)return [];
             int previous=_items.Count;
             foreach(var group in groups)Register(group.Number,group.Name);
             // 整批地址在任何正文之前落库。即使中途断开，号码与会话也能一一对应。
-            if(_items.Count!=previous)Save();
+            if(_items.Count!=previous){LinkContacts();Save();}
         }
         try
         {
@@ -328,7 +389,7 @@ internal sealed partial class Inbox
             {
                 lock(Sync)
                 {
-                    if(_device!=device||current?.Invoke()==false)break;
+                    if(_device!=device||_keepFrom!=keepFrom||current?.Invoke()==false)break;
                     var d=_items[_byNumber[Address.Key(group.Number)]];
                     var history=_root.For(d.Id);
                     var added=history.Import(group.Items,out bool timelineChanged);
@@ -368,6 +429,12 @@ internal sealed partial class Inbox
         {
             if(dirty)lock(Sync)Save();
         }
+        if(rows is MapListing listing&&result.Count==groups.Length)
+        {
+            lock(Sync)
+                if(device==_device&&_keepFrom==keepFrom&&current?.Invoke()!=false)
+                    _lastImport=new(listing,result.Select(b=>new Batch(b.Thread,[],false,b.Handles,false)).ToArray());
+        }
         return result;
     }
     internal SearchHit[] Search(string term,CancellationToken ct,string filter="all",int limit=120,
@@ -378,7 +445,7 @@ internal sealed partial class Inbox
         SearchHit[] Sorted()=>recent.UnorderedItems.Select(r=>r.Element)
             .OrderByDescending(r=>r.At).ThenByDescending(r=>r.Id).ToArray();
         long start=Environment.TickCount64;
-        var candidates=Rows().Where(d=>filter!="unread"||d.Unread>0)
+        var candidates=Rows().Where(d=>filter!="unread"||d.Unread>0||d.Link!=null&&Members(d.Id).Any(i=>Get(i)?.Unread>0))
             .OrderByDescending(d=>d.At);
         foreach(var d in candidates)
         {

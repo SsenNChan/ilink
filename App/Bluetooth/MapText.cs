@@ -17,13 +17,15 @@ internal static class MapText
 
     public static byte[] Compose(string body,string recipient)
     {
-        var number=Address.Phone(recipient)??throw new ArgumentException("请检查收件人号码。");
+        var number=Address.Recipient(recipient)??throw new ArgumentException("请检查收件人地址。");
+        string field=number.Contains('@')?"EMAIL":"TEL";
         string text = Target.Text(body).ReplaceLineEndings("\r\n");
         string payload = "BEGIN:MSG\r\n" + Escaping.Replace(text, "/$0") + "\r\nEND:MSG\r\n";
+        // 保留 iPhone 信息服务的消息类型和完整目的地址。TYPE:EMAIL 会切换到邮件服务。
         // MAP 的 LENGTH 按 UTF-8 字节计算，包括 BEGIN:MSG 与 END:MSG 的行结束符。
         string envelope = "BEGIN:BMSG\r\nVERSION:1.0\r\nSTATUS:UNREAD\r\nTYPE:SMS_GSM\r\nFOLDER:telecom/msg/outbox\r\n"
             + "BEGIN:VCARD\r\nVERSION:2.1\r\nN:\r\nEND:VCARD\r\n"
-            + "BEGIN:BENV\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nN:\r\nTEL:" + number
+            + "BEGIN:BENV\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nN:\r\n"+field+":" + number
             + "\r\nEND:VCARD\r\nBEGIN:BBODY\r\nCHARSET:UTF-8\r\nLENGTH:" + Utf8.GetByteCount(payload).ToString(CultureInfo.InvariantCulture)
             + "\r\n" + payload + "END:BBODY\r\nEND:BENV\r\nEND:BMSG\r\n";
         return Utf8.GetBytes(envelope);
@@ -43,6 +45,7 @@ internal static class MapText
             var colon = line.IndexOf(':');
             if (colon <= 0 || colon == line.Length - 1) continue;
             string key = line[..colon].Split(';')[0];
+            key=key[(key.LastIndexOf('.')+1)..];
             if (expected!=null && (key.Equals("TEL",StringComparison.OrdinalIgnoreCase)||key.Equals("EMAIL",StringComparison.OrdinalIgnoreCase)) && !Address.Same(expected,line[(colon+1)..]))
                 throw new InvalidDataException("发件人信息不匹配。");
         }

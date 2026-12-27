@@ -156,10 +156,10 @@ internal sealed partial class DeskWindow
     }
     private void Alert(MessageAlert incoming)
     {
-        if(_isolated||InConversation(incoming.Thread)||_book.Get(incoming.Thread) is not {Muted:false} d||!_settings.Value.Notify)return;
+        if(_isolated||InConversation(incoming.Thread)||_book.Get(incoming.Thread) is not { } d||_book.Muted(d.Id)||!_settings.Value.Notify)return;
         var p=_settings.Value;
         var (title,body)=Previews.Message(p.Preview,d.Label,incoming.Preview);
-        var icon=p.Preview=="hidden"?null:AlertImages.Contact(d.HasPhoto?_book.PhotoFile(_book.PhotoSource(d)):null,d.Label);
+        var icon=p.Preview=="hidden"?null:AlertImages.Contact(_book.PhotoFile(_book.PhotoSource(d)),d.Label);
         var action=p.Preview=="full"?AlertAction.ForMessage(d,incoming,p.Acknowledged):null;
         if(!_alerts.Show(title,body,"conversation/"+d.Id,"m-"+d.Id,d.LastId.ToString("x"),icon,action))
             Balloon(title,body,d.Id);
@@ -172,7 +172,7 @@ internal sealed partial class DeskWindow
         if(action==null||prefs.Preview!="full"){Route(-6);return;}
         if(action.Thread>=0)
         {
-            if(!prefs.Notify||prefs.BoundDevice!=action.Device||_book.Get(action.Thread) is not {Muted:false} d||
+            if(!prefs.Notify||prefs.BoundDevice!=action.Device||_book.Get(action.Thread) is not { } d||_book.Muted(d.Id)||
                 d.Number!=action.Number||d.Device!=action.Device)return;
         }
         else if(!prefs.Forward||!_feed.Rules().Any(r=>r.App==action.App&&r.Enabled))return;
